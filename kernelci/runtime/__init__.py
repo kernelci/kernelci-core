@@ -9,6 +9,7 @@
 import abc
 import importlib
 import os
+import shlex
 
 import requests
 import yaml
@@ -123,13 +124,21 @@ class Runtime(abc.ABC):
         """List of template directories used with this runtime"""
         return self._templates
 
-    def _get_template(self, job_config):
-        loaders = [FileSystemLoader(path) for path in self.templates]
+    @classmethod
+    def _get_jinja2_environment(cls, templates=None):
+        template_dirs = templates if templates is not None else cls.TEMPLATES
+        loaders = [FileSystemLoader(path) for path in template_dirs]
         jinja2_env = Environment(
             loader=ChoiceLoader(loaders), extensions=["jinja2.ext.do"]
         )
-        jinja2_env.globals.update(self._get_jinja2_functions())
-        return jinja2_env.get_template(job_config.template)
+        jinja2_env.globals.update(cls._get_jinja2_functions())
+        jinja2_env.filters["shellquote"] = shlex.quote
+        return jinja2_env
+
+    def _get_template(self, job_config):
+        return self._get_jinja2_environment(self.templates).get_template(
+            job_config.template
+        )
 
     @classmethod
     def _get_jinja2_functions(cls):

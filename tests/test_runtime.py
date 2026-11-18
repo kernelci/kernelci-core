@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import requests
 import yaml
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment
 from jinja2.exceptions import TemplateRuntimeError
 
 import kernelci.config
@@ -47,9 +47,9 @@ def test_legacy_kci_raise_uses_jinja_runtime_error():
 def test_fastboot_docker_image_is_optional(docker_image):
     """Fastboot actions use a container only when one is configured."""
     template_dir = Path(__file__).parents[1] / "config" / "runtime"
-    template = Environment(loader=FileSystemLoader(template_dir)).get_template(
-        "boot/fastboot.jinja2"
-    )
+    template = kernelci.runtime.Runtime._get_jinja2_environment(
+        [template_dir]
+    ).get_template("boot/fastboot.jinja2")
     params = {
         "boot_commands": "ramdisk",
         "device_dtb": "dtbs/qcom/apq8096-db820c.dtb",
