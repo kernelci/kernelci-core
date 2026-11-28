@@ -55,6 +55,12 @@ jobs:
         include:
           - kciarch: 'arm64'
             kcicmd: 'gcc-14 perf kernelci'
+          - kciarch: 'arm'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'arm64'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'riscv64'
+            kcicmd: 'gcc-16 kselftest kernelci'
     # only selected people can trigger this job
     if: contains('["nuclearcat","JenySadadia","a-wai","broonie","laura-nao","bhcopeland"]', github.actor) && !inputs.SKIP_COMPILER_IMAGES
     runs-on: ubuntu-latest

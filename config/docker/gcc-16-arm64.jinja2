@@ -1,0 +1,5 @@
+{%- set sub_arch = 'arm64' %}
+{%- set triplets = ['aarch64-linux-gnu', 'arm-linux-gnueabihf'] %}
+{%- set gcc_version = '16' %}
+{%- set debian_release = 'forky' %}
+{%- extends 'base/gcc-cross.jinja2' %}
