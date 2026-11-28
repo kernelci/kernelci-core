@@ -1,10 +1,11 @@
 {%- extends 'base/host-tools.jinja2' %}
 {% block packages %}
-{%- set t = triplet %}
+{%- set ts = triplets | default([triplet]) %}
 {%- set v = gcc_version %}
 {{ super() }}
 RUN apt update && apt install --no-install-recommends -y \
-    gcc-{{ v }}-{{ t }} gcc-{{ v }}-plugin-dev-{{ t }}
+    {% for t in ts %}{{ ' ' if not loop.first }}gcc-{{ v }}-{{ t }} gcc-{{ v }}-plugin-dev-{{ t }}{% endfor %}
+{%- for t in ts %}
 
 RUN update-alternatives \
     --install /usr/bin/{{ t }}-gcc {{ t }}-gcc \
@@ -16,5 +17,6 @@ RUN update-alternatives \
 {%- for tool in ['gcov', 'gcov-dump', 'gcov-tool'] %}
     --slave /usr/bin/{{ t }}-gcc-{{ tool }} {{ t }}-{{ tool }} \
             /usr/bin/{{ t }}-{{ tool }}-{{ v }}{{ ' \\' if not loop.last }}
+{%- endfor %}
 {%- endfor %}
 {%- endblock %}
