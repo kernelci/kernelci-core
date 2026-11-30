@@ -27,14 +27,16 @@ apt-get install --no-install-recommends -y ${BUILD_DEPS}
 
 mkdir /tmp/uapi-test
 cd /tmp/uapi-test
-git clone ${UAPI_TEST_URL} .
+git clone --depth 1 ${UAPI_TEST_URL} .
+git fetch --depth 1 origin ${UAPI_TEST_SHA}
 git reset --hard ${UAPI_TEST_SHA}
 CARGO_HOME=/tmp/cargo CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true \
     cargo build --release --locked
 install -m 755 target/release/uapi-test /usr/bin/uapi-test
 echo ${UAPI_TEST_SHA} > /etc/uapi-test.version
 
-git clone ${TEGRA_TESTS_URL} /opt/tegra-tests
+git clone --depth 1 ${TEGRA_TESTS_URL} /opt/tegra-tests
+git -C /opt/tegra-tests fetch --depth 1 origin ${TEGRA_TESTS_SHA}
 git -C /opt/tegra-tests reset --hard ${TEGRA_TESTS_SHA}
 rm -rf /opt/tegra-tests/.git
 echo ${TEGRA_TESTS_SHA} > /etc/tegra-tests.version

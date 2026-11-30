@@ -22,8 +22,10 @@ apt-get install --no-install-recommends -y ${BUILD_DEPS}
 # so build there
 mkdir /usr/libhugetlbfs
 cd /usr/libhugetlbfs
-git clone https://github.com/libhugetlbfs/libhugetlbfs
+git clone --depth 1 https://github.com/libhugetlbfs/libhugetlbfs
 cd libhugetlbfs
+# RELEASE is an arbitrary commit, not a tag/branch tip: fetch just that object.
+git fetch --depth 1 origin ${RELEASE}
 git reset --hard ${RELEASE}
 ./autogen.sh
 ./configure
