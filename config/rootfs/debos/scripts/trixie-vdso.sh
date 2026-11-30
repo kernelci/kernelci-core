@@ -23,8 +23,10 @@ apt-get install --no-install-recommends -y ${BUILD_DEPS}
 # so build there
 mkdir /tmp/vdso
 cd /tmp/vdso
-git clone https://github.com/nathanlynch/vdsotest
+git clone --depth 1 https://github.com/nathanlynch/vdsotest
 cd vdsotest
+# RELEASE is an arbitrary commit, not a tag/branch tip: fetch just that object.
+git fetch --depth 1 origin ${RELEASE}
 git reset --hard ${RELEASE}
 autoreconf --install --symlink
 ./configure --prefix=/opt/vdso

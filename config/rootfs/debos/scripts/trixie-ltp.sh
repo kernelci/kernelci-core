@@ -130,9 +130,8 @@ done < <(find "${ROOTDIR}/opt/ltp" -type f -print0)
 # Install kirk                                                         #
 ########################################################################
 
-git clone https://github.com/linux-test-project/kirk "${ROOTDIR}/opt/kirk"
+git clone --depth 1 --branch "${KIRK_VERSION}" https://github.com/linux-test-project/kirk "${ROOTDIR}/opt/kirk"
 cd "${ROOTDIR}/opt/kirk"
-git reset --hard "${KIRK_VERSION}"
 rm -rf .git
 
 # test-definitions' ltp.sh resolves the runner as a bare "kirk" through

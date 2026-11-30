@@ -14,8 +14,9 @@ DEST=/opt/bootrr
 mkdir -p $DEST
 
 cd /tmp
-git clone $BOOTRR_SITE
+git clone --depth 1 $BOOTRR_SITE
 cd bootrr
+git fetch --depth 1 origin $BOOTRR_VERSION
 git checkout -f $BOOTRR_VERSION
 DESTDIR=$DEST make install
 

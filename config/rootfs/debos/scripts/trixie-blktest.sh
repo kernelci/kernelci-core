@@ -40,7 +40,8 @@ BLKTEST_URL=https://github.com/linux-blktests/blktests.git
 BLKTESTS_SHA=a0519619
 mkdir -p /var/tests/blktest && cd /var/tests/blktest
 
-git clone $BLKTEST_URL .
+git clone --depth 1 $BLKTEST_URL .
+git fetch --depth 1 origin $BLKTESTS_SHA
 git checkout $BLKTESTS_SHA
 
 ######################################################################
@@ -89,13 +90,12 @@ make install
 mkdir -p /usr/local/blktests/contrib
 cp -r contrib/* /usr/local/blktests/contrib
 
-git clone https://github.com/open-iscsi/configshell-fb
+git clone --depth 1 https://github.com/open-iscsi/configshell-fb
 cd configshell-fb
 pip install . --break-system-packages
 
-git clone https://github.com/nuclearcat/nvmetcli
+git clone --depth 1 -b rest-install https://github.com/nuclearcat/nvmetcli
 cd nvmetcli
-git checkout rest-install
 pip install . --break-system-packages
 
 # Packages to run blktests
