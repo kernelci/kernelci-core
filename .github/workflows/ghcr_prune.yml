@@ -22,6 +22,7 @@ permissions:
 
 jobs:
   prune:
+    if: github.repository_owner == 'kernelci'
     runs-on: ubuntu-latest
     steps:
       - name: Prune untagged versions older than cutoff
