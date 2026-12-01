@@ -11,6 +11,13 @@ pip3 install -r requirements.txt
 
 ## Docker images and tag names
 
+Local builds pull their base images from Docker Hub. Before each staging or
+production build, the `mirror-base-images` job copies new or changed base images
+to KernelCI's packages under `ghcr.io/kernelci/mirror`. Both build matrices
+select those copies with the `BASE_IMAGE_REGISTRY` build argument. When adding
+a base image or changing its tag, update the list in
+[`docker_images.yml`](../../.github/workflows/docker_images.yml).
+
 The base name for each Docker image follows the main application contained in
 the image.  For example: `clang-14`, `gcc-10`, `k8s`, `kernelci`.  Then the tag
 is composed of an optional kernel CPU architecture name when applicable
