@@ -28,7 +28,7 @@ dependencies = [
   "pytest==9.2.0",
   "pyyaml==6.0.4",
   "requests==2.34.2",
-  "scp==0.16.1",
+  "scp==0.16.2",
   "toml==0.10.2",
 ]
 authors = [
