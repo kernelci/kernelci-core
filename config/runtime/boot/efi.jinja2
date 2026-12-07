@@ -2,6 +2,15 @@
 {%- if flash_image_name is not defined and flash_image_url -%}
 {%-   set flash_image_name = flash_image_url.split('/')[-1] -%}
 {%- endif -%}
+{%- if boot_commands == "ramdisk" -%}
+{%-   set ramdisk_url = ramdiskroot ~ '/rootfs.cpio.gz' -%}
+{%- else -%}
+{%-   set ramdisk_url = ramdisk | default('', true) -%}
+{%- endif -%}
+{%- if not ramdisk_url -%}
+{{ kci_raise('EFI requires a ramdisk URL from params or a rootfs_ref') }}
+{%- endif -%}
+{%- set ramdisk_name = ramdisk_url.split('?')[0].split('#')[0].split('/')[-1] -%}
 
 - deploy:
     images:
@@ -18,11 +27,7 @@
       kernel:
         url: '{{ node.artifacts.kernel }}'
       ramdisk:
-        {% if boot_commands == "ramdisk" %}
-        url: '{{ ramdiskroot }}/rootfs.cpio.gz'
-        {% else %}
-        url: 'https://storage.kernelci.org/images/rootfs/debian/bookworm-kselftest/20250724.0/{{ brarch }}/initrd.cpio.gz'
-        {% endif %}
+        url: {{ ramdisk_url | tojson }}
         compression: gz
         format: cpio.newc
         overlays:
@@ -40,11 +45,6 @@
             url: {{ node.artifacts.kselftest_tar_xz }}
           {% endif %}
 {% set dtb = device_dtb.split('/')[-1] %}
-{% if boot_commands == "ramdisk" %}
-  {% set ramdisk_name = "rootfs.cpio.gz" %}
-{% else %}
-  {% set ramdisk_name = "initrd.cpio.gz" %}
-{% endif %}
     postprocess:
       docker:
         image: artifacts.codelinaro.org/clo-420-qli-registry/kmake-image-ci:ver.1.0

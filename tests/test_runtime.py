@@ -10,6 +10,7 @@
 
 import types
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -21,6 +22,7 @@ import kernelci.config
 import kernelci.legacy.lava
 import kernelci.runtime
 import kernelci.runtime.lava
+from kernelci.config.platform import Platform
 from kernelci.runtime.pull_labs import compute_tuxrun_parameters
 
 
@@ -78,6 +80,64 @@ def test_fastboot_docker_image_is_optional(docker_image):
         assert fastboot_deploy["to"] == "download"
         assert "docker" not in fastboot_deploy
         assert "docker" not in fastboot_boot
+
+
+@pytest.mark.parametrize(
+    ("rootfs_ref", "ramdisk_url"),
+    [
+        (
+            "buildroot-baseline",
+            "https://storage.kernelci.org/images/rootfs/buildroot/"
+            "buildroot-baseline/20260915.0/{brarch}/rootfs.cpio.gz",
+        ),
+        (
+            "bookworm-kselftest",
+            "https://storage.kernelci.org/images/rootfs/debian/"
+            "bookworm-kselftest/20250724.0/{brarch}/initrd.cpio.gz",
+        ),
+    ],
+)
+def test_efi_uses_configured_ramdisk(rootfs_ref, ramdisk_url):
+    """EFI postprocessing uses the basename of the configured download."""
+    template_dir = Path(__file__).parents[1] / "config" / "runtime"
+    template = kernelci.runtime.Runtime._get_jinja2_environment(
+        [template_dir]
+    ).get_template("boot/efi.jinja2")
+    platform = Platform(
+        "qcs615-ride",
+        arch="arm64",
+        boot_method="efi",
+        flash_image="https://example.com/flash.tar.gz",
+    )
+    params = {
+        "rootfs_ref": rootfs_ref,
+        "brarch": "arm64",
+        "platform_config": platform,
+        "device_dtb": "dtbs/qcom/qcs615-ride.dtb",
+        "node": {
+            "artifacts": {
+                "dtb": "https://example.com/qcs615-ride.dtb",
+                "kernel": "https://example.com/Image",
+                "modules": "https://example.com/modules.tar.xz",
+            },
+            "data": {"kernel_type": "image"},
+        },
+    }
+    kernelci.config.resolve_rootfs_params(
+        params, {rootfs_ref: {"ramdisk": ramdisk_url}}
+    )
+    params = platform.format_params(params)
+
+    deploy = yaml.safe_load(template.render(params))[0]["deploy"]
+    download_url = deploy["images"]["ramdisk"]["url"]
+    assert download_url == ramdisk_url.format(brarch="arm64")
+    download_name = Path(urlsplit(download_url).path).name
+    steps = deploy["postprocess"]["docker"]["steps"]
+    assert any(
+        step.split()[:4]
+        == ["generate_boot_bins.sh", "efi", "--ramdisk", download_name]
+        for step in steps
+    )
 
 
 class _FakeResponse:
