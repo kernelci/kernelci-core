@@ -63,11 +63,12 @@ jobs:
         kciarch: [ 'arc', 'arm', 'armv5', 'arm64', 'x86', 'mips', 'riscv64',
                    'powerpc', 's390', 'loongarch' ]
         kcicmd: [ 'clang-21 kselftest kernelci',
+                  'clang-23 kselftest kernelci',
                   'gcc-14 kselftest kernelci',
                   'gcc-15 kselftest kernelci'
                    ]
         exclude:
-          # no clang-21 templates for these architectures (yet)
+          # No Clang templates for these architectures yet
           - kciarch: 'arc'
             kcicmd: 'clang-21 kselftest kernelci'
           - kciarch: 'powerpc'
@@ -76,6 +77,14 @@ jobs:
             kcicmd: 'clang-21 kselftest kernelci'
           - kciarch: 'loongarch'
             kcicmd: 'clang-21 kselftest kernelci'
+          - kciarch: 'arc'
+            kcicmd: 'clang-23 kselftest kernelci'
+          - kciarch: 'powerpc'
+            kcicmd: 'clang-23 kselftest kernelci'
+          - kciarch: 's390'
+            kcicmd: 'clang-23 kselftest kernelci'
+          - kciarch: 'loongarch'
+            kcicmd: 'clang-23 kselftest kernelci'
           # no gcc-15 for arc (prebuilt toolchain), armv5 (armel dropped in forky)
           # or mips (mips cross gcc-15 not in forky, Debian #1115574)
           - kciarch: 'arc'
