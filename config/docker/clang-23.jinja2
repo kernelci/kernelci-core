@@ -1,0 +1,21 @@
+{% extends 'base/clang.jinja2' %}
+
+{% block packages %}
+{{ super() }}
+
+RUN wget -qO /usr/share/keyrings/llvm-archive-keyring.asc https://apt.llvm.org/llvm-snapshot.gpg.key && \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/llvm-archive-keyring.asc] https://apt.llvm.org/trixie/ llvm-toolchain-trixie-23 main" > /etc/apt/sources.list.d/clang.list && \
+    apt-get update && apt-get install --no-install-recommends -y \
+        clang-23 lld-23 llvm-23
+
+ENV PATH=/usr/lib/llvm-23/bin:${PATH}
+
+{% if sub_arch == 'riscv64' %}
+RUN apt-get update && apt-get install --no-install-recommends -y \
+    libgcc-14-dev-riscv64-cross
+{% elif sub_arch %}
+RUN dpkg --add-architecture {{ sub_arch }} && \
+    apt-get update && apt-get install --no-install-recommends -y \
+        libgcc-14-dev:{{ sub_arch }}
+{% endif %}
+{%- endblock %}

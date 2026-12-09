@@ -41,7 +41,7 @@ jobs:
           ORG = 'kernelci'
           # Keep in sync with the images built by docker_images.yml
           PKGS = [
-              'buildroot', 'clang-21', 'cvehound', 'debos', 'gcc-14',
+              'buildroot', 'clang-21', 'clang-23', 'cvehound', 'debos', 'gcc-14',
               'gcc-15', 'gcc-16', 'k8s', 'kernelci', 'qemu',
           ]
           PKGS += ['staging-' + p for p in PKGS]
