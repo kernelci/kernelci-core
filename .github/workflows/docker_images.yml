@@ -102,6 +102,20 @@ jobs:
             kcicmd: 'gcc-16 kselftest kernelci'
           - kciarch: 'riscv64'
             kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'x86'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'powerpc'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 's390'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'loongarch'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'arc'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'mips'
+            kcicmd: 'gcc-16 kselftest kernelci'
+          - kciarch: 'arm64'
+            kcicmd: 'gcc-16 perf kernelci'
     if: ${{ !inputs.SKIP_COMPILER_IMAGES }}
     runs-on: ubuntu-latest
     environment: deploydocker
@@ -172,6 +186,7 @@ jobs:
       fail-fast: false
       matrix:
         kcicmd: [ 'gcc-14 kunit kernelci --arch x86',
+                  'gcc-16 kunit kernelci --arch x86',
                   'rustc-1.74 kselftest kernelci --arch x86',
                   'rustc-1.75 kselftest kernelci --arch x86',
                   'kernelci',
