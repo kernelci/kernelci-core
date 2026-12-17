@@ -1,0 +1,19 @@
+{%- set gcc_version = '16' %}
+{%- set debian_release = 'forky' %}
+{%- extends 'base/host-tools.jinja2' %}
+
+{% block packages %}
+{{ super() }}
+RUN apt update && apt install --no-install-recommends -y \
+    gcc-16 \
+    gcc-16-plugin-dev
+
+RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-16 500
+
+RUN apt update && apt install --no-install-recommends -y \
+    curl \
+    gcc-multilib \
+    libc6-i386 \
+    libc6-dev-i386 \
+    patch
+{% endblock %}

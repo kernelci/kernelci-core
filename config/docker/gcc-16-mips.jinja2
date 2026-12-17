@@ -1,0 +1,18 @@
+{%- set debian_release = 'forky' %}
+{%- extends 'base/host-tools.jinja2' %}
+
+{% block packages %}
+{{ super() }}
+ENV CROSS_TARBALL x86_64-gcc-16.2.0-nolibc-mips-linux.tar.xz
+ENV CROSS_URL https://mirrors.edge.kernel.org/pub/tools/crosstool/files/bin/x86_64/16.2.0/${CROSS_TARBALL}
+ENV CROSS_SHA256 e0aaf3555ba99bc8ee9225a6e30120a8031f88bbf7cdd1becd0fcdde6186abf4
+RUN cd /tmp && \
+    wget -q ${CROSS_URL} && \
+    echo "${CROSS_SHA256}  ${CROSS_TARBALL}" | sha256sum -c - && \
+    tar -C /opt -xf ${CROSS_TARBALL} && \
+    rm -f ${CROSS_TARBALL} && \
+    for tool in /opt/gcc-16.2.0-nolibc/mips-linux/bin/mips-linux-*; do \
+        ln -s "$tool" "/usr/bin/mips-linux-gnu-${tool##*/mips-linux-}"; \
+    done && \
+    ln -s mips-linux-gnu-gcc /usr/bin/mips-linux-gnu-gcc-16
+{%- endblock %}
