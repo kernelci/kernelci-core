@@ -1,6 +1,8 @@
 # Install dependencies for KUnit
+{%- if debian_release | default('trixie') == 'trixie' %}
 RUN apt-get update && apt-get install --no-install-recommends -y g++-12
 RUN update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 500
+{%- endif %}
 RUN apt-get update && apt-get install --no-install-recommends -y python3
 
 # Install minimal QEMU packages to run KUnit on x86
