@@ -15,6 +15,94 @@ rootfs_configs:
     frags:
       - baseline
 
+  forky-kselftest-net:
+    rootfs_type: debos
+    debian_release: forky
+    arch_list:
+      - amd64
+      - arm64
+    extra_packages:
+      - alsa-utils
+      - bc
+      - bpftool
+      - bpftrace
+      - bridge-utils
+      - ca-certificates
+      - conntrack
+      - curl
+      - dropwatch
+      - e2fsprogs
+      - ebtables
+      - ethtool
+      - iperf
+      - iperf3
+      - iproute2
+      - iptables
+      - iputils-arping
+      - iputils-ping
+      - ipv6toolkit
+      - ipvsadm
+      - jq
+      - libasound2t64
+      - libatm1t64
+      - libcap2-bin
+      - libelf1t64
+      - libgdbm-compat4t64
+      - libgdbm6t64
+      - libhugetlbfs0
+      - libmnl0
+      - libnuma1
+      - libpam-cap
+      - libpcap0.8t64
+      - libpcre2-8-0
+      - libpsl5t64
+      - libteam-utils
+      - libubsan1
+      - liburing2
+      - libxtables12
+      - linux-perf
+      - ncat
+      - ndisc6
+      - net-tools
+      - netbase
+      - netcat-openbsd
+      - netperf
+      - netsniff-ng
+      - nftables
+      - ngrep
+      - numactl
+      - openssl
+      - perl
+      - ppp
+      - pppoe
+      - procps
+      - psmisc
+      - publicsuffix
+      - python3-jsonschema
+      - python3-minimal
+      - python3-nose2
+      - python3-pyroute2
+      - python3-requests
+      - python3-scapy
+      - python3-yaml
+      - smcroute
+      - socat
+      - strace
+      - tappy
+      - tcpdump
+      - tpm2-tools
+      - traceroute
+      - tshark
+      - uuid-runtime
+      - wget
+      - wireguard-tools
+      - xl2tpd
+      - xz-utils
+    script: "scripts/forky-kselftest-net.sh"
+    imagesize: 2GB
+    crush_image_options:
+      - --keep-perl
+
   trixie:
     rootfs_type: debos
     debian_release: trixie
