@@ -1,7 +1,11 @@
 name: 'Production deploy'
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+# A second dispatch must never cancel a run with a paused trigger.
+concurrency:
+  group: kernelci-production
+  cancel-in-progress: false
 
 on:
     workflow_dispatch:
@@ -11,8 +15,13 @@ on:
           required: true
           default: 'Scheduled production deploy'
 
+env:
+  DEPLOYMENT: kernelci-org
+  ENVIRONMENT: prod
+
 jobs:
     discord-notify-start:
+        if: github.repository == 'kernelci/kernelci-core' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         steps:
             - name: Discord notification for start
@@ -21,15 +30,39 @@ jobs:
               uses: Ilshidur/action-discord@d2594079a10f1d6739ee50a2471f0ca57418b554  # 0.4.0
               with:
                 args: 'Maestro production deploy started: "${{ inputs.message }}" by ${{ github.actor }}'
-    tag-core:
+    check-production:
         runs-on: ubuntu-latest
         needs: discord-notify-start
+        outputs:
+            deploy_sha: ${{ steps.deploy.outputs.commit }}
+        steps:
+            - name: Check out deployment tooling
+              id: deploy
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+              with:
+                repository: kernelci/kernelci-deploy
+                ref: main
+                persist-credentials: false
+            - name: Install pinned deployment tools
+              run: bash kubernetes/helm/ci-tools.sh
+            - name: Set Kubernetes context
+              uses: azure/k8s-set-context@8698eba2499e9012f0d5085f8798077cce4bc526  # v5.0.1
+              with:
+                method: kubeconfig
+                kubeconfig: ${{ secrets.KUBECONFIG }}
+            - name: Check both Helm releases before tagging or building
+              run: bash kubernetes/helm/deploy.sh check-update
+    tag-core:
+        permissions:
+            contents: write
+        runs-on: ubuntu-latest
+        needs: check-production
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
               with:
                 repository: kernelci/kernelci-core
-                ref: main
+                ref: ${{ github.sha }}
                 fetch-depth: 0
             - name: Tag repositories
               run: |
@@ -37,15 +70,17 @@ jobs:
                 git config --global user.email "github-actions[bot]@users.noreply.github.com"
                 TAG="production-$(date +'%Y%m%d%H%M%S')"
                 echo "Tagging repositories with tag: $TAG"
-                git tag $TAG
-                git push origin $TAG
+                git tag "$TAG"
+                git push origin "$TAG"
                 echo "Tagged kernelci/kernelci-core with $TAG"
-                # Add similar tagging commands for other repositories as needed
     tag-pipeline:
         runs-on: ubuntu-latest
-        needs: discord-notify-start
+        needs: check-production
+        outputs:
+            revision: ${{ steps.source.outputs.commit }}
         steps:
             - name: Checkout code
+              id: source
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
               with:
                 repository: kernelci/kernelci-pipeline
@@ -61,16 +96,18 @@ jobs:
                 git config --global user.email "github-actions[bot]@users.noreply.github.com"
                 TAG="production-$(date +'%Y%m%d%H%M%S')"
                 echo "Tagging repositories with tag: $TAG"
-                git tag $TAG
-                git remote set-url origin https://x-access-token:${TOKEN}@github.com/kernelci/kernelci-pipeline.git
-                git push origin $TAG
+                git tag "$TAG"
+                git remote set-url origin "https://x-access-token:${TOKEN}@github.com/kernelci/kernelci-pipeline.git"
+                git push origin "$TAG"
                 echo "Tagged kernelci/kernelci-pipeline with $TAG"
-                # Add similar tagging commands for other repositories as needed
     tag-api:
         runs-on: ubuntu-latest
-        needs: discord-notify-start
+        needs: check-production
+        outputs:
+            revision: ${{ steps.source.outputs.commit }}
         steps:
             - name: Checkout code
+              id: source
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
               with:
                 repository: kernelci/kernelci-api
@@ -86,36 +123,61 @@ jobs:
                 git config --global user.email "github-actions[bot]@users.noreply.github.com"
                 TAG="production-$(date +'%Y%m%d%H%M%S')"
                 echo "Tagging repositories with tag: $TAG"
-                git tag $TAG
-                git remote set-url origin https://x-access-token:${TOKEN}@github.com/kernelci/kernelci-api.git
-                git push origin $TAG
+                git tag "$TAG"
+                git remote set-url origin "https://x-access-token:${TOKEN}@github.com/kernelci/kernelci-api.git"
+                git push origin "$TAG"
                 echo "Tagged kernelci/kernelci-api with $TAG"
-                # Add similar tagging commands for other repositories as needed
     call-docker-build:
+        permissions:
+            contents: read
+            packages: write
         uses: ./.github/workflows/docker_images.yml
         needs: [tag-core, tag-pipeline, tag-api]
         secrets: inherit
         with:
             GIT_OWNER: 'kernelci'
             GIT_BRANCH: 'main'
+            CORE_REF: ${{ github.sha }}
+            API_REF: ${{ needs.tag-api.outputs.revision }}
+            PIPELINE_REF: ${{ needs.tag-pipeline.outputs.revision }}
     deploy-k8s-production:
         runs-on: ubuntu-latest
-        needs: call-docker-build
+        needs: [check-production, tag-pipeline, call-docker-build]
         steps:
-            - name: Checkout code
+            - name: Require the verified checkouts
+              env:
+                DEPLOY_SHA: ${{ needs.check-production.outputs.deploy_sha }}
+                PIPELINE_SHA: ${{ needs.tag-pipeline.outputs.revision }}
+              run: |
+                [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+                [[ "$PIPELINE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            - name: Check out the verified deployment tooling
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
               with:
                 repository: kernelci/kernelci-deploy
-                ref: main
-            - name: Set up kubectl
+                ref: ${{ needs.check-production.outputs.deploy_sha }}
+                persist-credentials: false
+            - name: Check out the Pipeline configuration used for this build
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+              with:
+                repository: kernelci/kernelci-pipeline
+                ref: ${{ needs.tag-pipeline.outputs.revision }}
+                path: kernelci-pipeline
+                persist-credentials: false
+            - name: Install pinned deployment tools
+              run: bash kubernetes/helm/ci-tools.sh
+            - name: Set Kubernetes context
               uses: azure/k8s-set-context@8698eba2499e9012f0d5085f8798077cce4bc526  # v5.0.1
               with:
                 method: kubeconfig
                 kubeconfig: ${{ secrets.KUBECONFIG }}
-            - name: Deploy to production
-              run: |
-                cd kubernetes
-                ./api-production-update.sh workflow
+            - name: Upgrade the production Helm releases
+              env:
+                API_IMAGE_DIGEST: ${{ needs.call-docker-build.outputs.api_digest }}
+                PIPELINE_IMAGE_DIGEST: ${{ needs.call-docker-build.outputs.pipeline_digest }}
+                LAVA_CALLBACK_IMAGE_DIGEST: ${{ needs.call-docker-build.outputs.callback_digest }}
+                PIPELINE_CHECKOUT_DIR: ${{ github.workspace }}/kernelci-pipeline
+              run: bash kubernetes/helm/deploy.sh update
             - name: Discord notification for end
               env:
                 DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
@@ -125,7 +187,7 @@ jobs:
     discord-notify-failure:
         runs-on: ubuntu-latest
         if: failure()
-        needs: [discord-notify-start, call-docker-build, deploy-k8s-production]
+        needs: [discord-notify-start, check-production, call-docker-build, deploy-k8s-production]
         steps:
             - name: Notify failure to Discord
               env:

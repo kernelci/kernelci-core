@@ -7,17 +7,35 @@ on:
         type: string
         description: 'Repo (owner), for ex: kernelci/kernelci-core owner is kernelci'
         required: true
-        default: 'kernelci'
       GIT_BRANCH:
         type: string
         description: 'Branch'
         required: true
-        default: 'main'
+      CORE_REF:
+        type: string
+        description: 'Exact Core revision for production builds'
+      API_REF:
+        type: string
+        description: 'Exact API revision for production builds'
+      PIPELINE_REF:
+        type: string
+        description: 'Exact Pipeline revision for production builds'
       SKIP_COMPILER_IMAGES:
         type: boolean
         description: 'Skip building compiler images'
         required: false
         default: false
+
+    outputs:
+      api_digest:
+        description: 'Docker Hub API image digest'
+        value: ${{ jobs.docker-misc-build.outputs.api_digest }}
+      pipeline_digest:
+        description: 'Docker Hub Pipeline image digest'
+        value: ${{ jobs.docker-misc-build.outputs.pipeline_digest }}
+      callback_digest:
+        description: 'Docker Hub LAVA callback image digest'
+        value: ${{ jobs.docker-misc-build.outputs.callback_digest }}
 
 env:
   USER_GIT_OWNER: ${{ inputs.GIT_OWNER }}
@@ -33,6 +51,16 @@ jobs:
     permissions:
       packages: write
     steps:
+      - name: Require exact production revisions before publishing
+        if: inputs.GIT_BRANCH == 'main'
+        env:
+          CORE_REF: ${{ inputs.CORE_REF }}
+          API_REF: ${{ inputs.API_REF }}
+          PIPELINE_REF: ${{ inputs.PIPELINE_REF }}
+        run: |
+          for rev in "$CORE_REF" "$API_REF" "$PIPELINE_REF"; do
+            [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          done
       - name: Log in to Docker Hub and GHCR
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -110,7 +138,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ env.USER_GIT_OWNER }}/kernelci-core
-          ref: ${{ env.USER_GIT_BRANCH }}
+          ref: ${{ inputs.CORE_REF || env.USER_GIT_BRANCH }}
           submodules: recursive
           fetch-depth: 0
           path: kernelci-core
@@ -142,32 +170,37 @@ jobs:
         if: ${{ env.USER_GIT_BRANCH == 'main' }}
         run: |
           cd kernelci-core
-          export core_rev=$(git rev-parse HEAD)
-          export core_url=$(git remote get-url origin)
-          kci_arg="--build-arg core_rev=$core_rev --prefix=ghcr.io/kernelci/ --build-arg core_url=$core_url"
+          core_rev=$(git rev-parse HEAD)
+          core_url=$(git remote get-url origin)
+          kci_arg=(--build-arg "core_rev=$core_rev" --prefix=ghcr.io/kernelci/ --build-arg "core_url=$core_url")
           ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            $kci_arg ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }}
+            "${kci_arg[@]}" ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }}
           NAME=$(./kci docker name --prefix=ghcr.io/kernelci/ ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
           DHNAME=$(./kci docker name --prefix=kernelci/ ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
-          docker tag $NAME $DHNAME
-          docker push $DHNAME
+          docker tag "$NAME" "$DHNAME"
+          docker push "$DHNAME"
       - name: build base kernelci docker image for other branches
         if: ${{ env.USER_GIT_BRANCH != 'main' }}
         run: |
           cd kernelci-core
-          export core_rev=$(git rev-parse HEAD)
-          export core_url=$(git remote get-url origin)
+          core_rev=$(git rev-parse HEAD)
+          core_url=$(git remote get-url origin)
           echo "core_rev=$core_rev core_url=$core_url"
-          kci_arg="--build-arg core_rev=$core_rev --prefix=ghcr.io/kernelci/staging- --build-arg core_url=$core_url"
+          kci_arg=(--build-arg "core_rev=$core_rev" --prefix=ghcr.io/kernelci/staging- --build-arg "core_url=$core_url")
           ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            $kci_arg ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }}
+            "${kci_arg[@]}" ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }}
           NAME=$(./kci docker name --prefix=ghcr.io/kernelci/staging- ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
           DHNAME=$(./kci docker name --prefix=kernelci/staging- ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
-          docker tag $NAME $DHNAME
-          docker push $DHNAME
+          docker tag "$NAME" "$DHNAME"
+          docker push "$DHNAME"
 
   docker-misc-build:
     needs: mirror-base-images
+    # Only the matching matrix leg sets each output.
+    outputs:
+      api_digest: ${{ steps.publish.outputs.api_digest }}
+      pipeline_digest: ${{ steps.publish.outputs.pipeline_digest }}
+      callback_digest: ${{ steps.publish.outputs.callback_digest }}
     strategy:
       fail-fast: false
       matrix:
@@ -194,21 +227,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ env.USER_GIT_OWNER }}/kernelci-core
-          ref: ${{ env.USER_GIT_BRANCH }}
+          ref: ${{ inputs.CORE_REF || env.USER_GIT_BRANCH }}
           fetch-depth: 0
           path: kernelci-core
       - name: Checkout kernelci-pipeline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ env.USER_GIT_OWNER }}/kernelci-pipeline
-          ref: ${{ env.USER_GIT_BRANCH }}
+          ref: ${{ inputs.PIPELINE_REF || env.USER_GIT_BRANCH }}
           fetch-depth: 0
           path: kernelci-pipeline
       - name: Checkout kernelci-api
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ env.USER_GIT_OWNER }}/kernelci-api
-          ref: ${{ env.USER_GIT_BRANCH }}
+          ref: ${{ inputs.API_REF || env.USER_GIT_BRANCH }}
           fetch-depth: 0
           path: kernelci-api
       - name: Prepare necessary tools
@@ -236,23 +269,38 @@ jobs:
           username: kernelci
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: build base kernelci docker image for main branch
+        id: publish
         if: ${{ env.USER_GIT_BRANCH == 'main' }}
         run: |
+          set -euo pipefail
           cd kernelci-core
-          core_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
+          core_rev=$(git rev-parse HEAD)
           cd ../kernelci-api
-          api_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
+          api_rev=$(git rev-parse HEAD)
           cd ../kernelci-pipeline
-          pipeline_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
+          pipeline_rev=$(git rev-parse HEAD)
           cd ../kernelci-core
-          rev_arg="--build-arg core_rev=$core_rev --build-arg api_rev=$api_rev --build-arg pipeline_rev=$pipeline_rev"
-          kci_arg="$rev_arg --prefix=ghcr.io/kernelci/"
+          kci_arg=(--build-arg "core_rev=$core_rev" --build-arg "api_rev=$api_rev"
+                   --build-arg "pipeline_rev=$pipeline_rev" --prefix=ghcr.io/kernelci/)
           ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            $kci_arg ${{ matrix.kcicmd }}
+            "${kci_arg[@]}" ${{ matrix.kcicmd }}
           NAME=$(./kci docker name --prefix=ghcr.io/kernelci/ ${{ matrix.kcicmd }})
           DHNAME=$(./kci docker name --prefix=kernelci/ ${{ matrix.kcicmd }})
-          docker tag $NAME $DHNAME
-          docker push $DHNAME
+          docker tag "$NAME" "$DHNAME"
+          docker push "$DHNAME"
+
+          # Capture the digest of the image we just pushed, before leaving
+          # this runner. The same image is also tagged for GHCR.
+          case "$DHNAME" in
+            kernelci/kernelci:api) output=api_digest ;;
+            kernelci/kernelci:pipeline) output=pipeline_digest ;;
+            kernelci/kernelci:lava-callback) output=callback_digest ;;
+            *) exit 0 ;;
+          esac
+          digest=$(docker image inspect "$DHNAME" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+            awk -F@ 'NF == 2 && ($1 == "kernelci/kernelci" || $1 == "docker.io/kernelci/kernelci") {print $2}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "$output=$digest" >> "$GITHUB_OUTPUT"
       - name: build base kernelci docker image for other branches
         if: ${{ env.USER_GIT_BRANCH != 'main' }}
         run: |
@@ -263,11 +311,11 @@ jobs:
           cd ../kernelci-pipeline
           pipeline_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
           cd ../kernelci-core
-          rev_arg="--build-arg core_rev=$core_rev --build-arg api_rev=$api_rev --build-arg pipeline_rev=$pipeline_rev"
-          kci_arg="$rev_arg --prefix=ghcr.io/kernelci/staging-"
+          kci_arg=(--build-arg "core_rev=$core_rev" --build-arg "api_rev=$api_rev"
+                   --build-arg "pipeline_rev=$pipeline_rev" --prefix=ghcr.io/kernelci/staging-)
           ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            $kci_arg ${{ matrix.kcicmd }}
+            "${kci_arg[@]}" ${{ matrix.kcicmd }}
           NAME=$(./kci docker name --prefix=ghcr.io/kernelci/staging- ${{ matrix.kcicmd }})
           DHNAME=$(./kci docker name --prefix=kernelci/staging- ${{ matrix.kcicmd }})
-          docker tag $NAME $DHNAME
-          docker push $DHNAME
+          docker tag "$NAME" "$DHNAME"
+          docker push "$DHNAME"
