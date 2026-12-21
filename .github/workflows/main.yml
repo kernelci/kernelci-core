@@ -28,6 +28,9 @@ jobs:
         run: |
           pip install -r requirements-dev.txt
 
+      - name: Test the production workflow without credentials
+        run: python3 -m unittest tests.test_production_workflow
+
       - name: Run YAML config validation
         run: |
           make validate-yaml
