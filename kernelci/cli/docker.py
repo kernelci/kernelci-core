@@ -6,12 +6,17 @@
 """Tool to build and manage Docker images"""
 
 import functools
+import json
 import time
+from pathlib import Path
 
 import click
 import docker
+import yaml
+from jinja2 import TemplateError
 
 from kernelci.docker import Docker
+from kernelci.docker_bake import BakeConfig
 
 from . import Args, kci
 
@@ -25,7 +30,7 @@ def kci_docker_args(func):
     @click.argument("image")
     @click.argument("fragments", nargs=-1)
     @click.option("--arch", help="CPU architecture, e.g. x86")
-    @click.option("--prefix", help="Prefix used in Docker image names and tags")
+    @click.option("--prefix", help="Prefix for Docker image names")
     @click.option("--version", help="Image version tag, e.g. 20221011.0")
     @functools.wraps(func)
     def new_func(*args, **kwargs):
@@ -40,9 +45,11 @@ def kci_docker():
 
     The image and fragment names are positional arguments.  For example:
 
-        kci docker build gcc-12 --arch=x86 kernelci kselftest
+        kci docker build gcc-16 kselftest kernelci --arch=x86
 
         kci docker generate kernelci
+
+        kci docker generate-bake plans --prefix=local/
     """
 
 
@@ -71,6 +78,27 @@ def _get_docker_args(build_arg):
         return docker_args
     except ValueError as exc:
         raise click.UsageError(f"Invalid --build-arg value: {exc}")
+
+
+@kci_docker.command
+@click.argument("output", type=click.Path(file_okay=False, path_type=Path))
+@click.option(
+    "--config", type=click.File(), default="config/docker/images.yaml"
+)
+@click.option("--prefix", help="Prefix for Docker image names")
+@click.option("--build-arg", multiple=True, help="Docker build arguments")
+@click.option(
+    "--skip-compiler-images", is_flag=True, help="Only render misc images"
+)
+def generate_bake(output, config, prefix, build_arg, skip_compiler_images):
+    """Write Buildx Bake files under OUTPUT and print the group names."""
+    buildargs = _get_docker_args(build_arg)
+    try:
+        images = BakeConfig.model_validate(yaml.safe_load(config))
+        groups = images.write(output, prefix, buildargs, skip_compiler_images)
+    except (OSError, ValueError, yaml.YAMLError, TemplateError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(groups))
 
 
 def _do_push(helper, base_name, tag_name, verbose):

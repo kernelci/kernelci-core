@@ -32,8 +32,7 @@ class Docker:
         """Iterate all the lines in a Docker build log"""
         for chunk in build_log:
             stream = chunk.get("stream") or ""
-            for line in stream.splitlines():
-                yield line
+            yield from stream.splitlines()
 
     @classmethod
     def iterate_push_log(cls, push_log):
@@ -63,10 +62,11 @@ class Docker:
         name = ":".join((base_name, tag_name)) if tag_name else base_name
         return base_name, tag_name, name
 
-    def get_dockerfile(self):
+    def get_dockerfile(self, *, grouped=False):
         """Get the generated Dockerfile"""
         params = {
             "prefix": self._prefix,
+            "grouped": grouped,
             "fragments": [
                 f"fragment/{fragment}.jinja2" for fragment in self._fragments
             ]

@@ -1,0 +1,79 @@
+# Each group runs on one hosted runner. Keep compiler groups small enough
+# to load all their images locally and group identical toolchains together.
+# "image" contains the same image and fragment names as "kci docker build".
+# Matching group names across the two sections share a runner in full builds.
+compiler:
+  clang-21-arm:
+    - image: clang-21 kselftest kernelci
+      arches: [arm, armv5, arm64]
+  clang-21-other:
+    - image: clang-21 kselftest kernelci
+      arches: [x86, mips, riscv64]
+  clang-23-arm:
+    - image: clang-23 kselftest kernelci
+      arches: [arm, armv5, arm64]
+  clang-23-other:
+    - image: clang-23 kselftest kernelci
+      arches: [x86, mips, riscv64]
+  gcc-14-arm:
+    - image: gcc-14 kselftest kernelci
+      arches: [arm, arm64]
+    - image: gcc-14 perf kernelci
+      arches: [arm64]
+  gcc-14-legacy:
+    - image: gcc-14 kselftest kernelci
+      arches: [arc, armv5, mips]
+  gcc-14-cross:
+    - image: gcc-14 kselftest kernelci
+      arches: [loongarch, powerpc, s390]
+  gcc-14-x86:
+    - image: gcc-14 kselftest kernelci
+      arches: [x86, riscv64]
+  gcc-15-arm:
+    - image: gcc-15 kselftest kernelci
+      arches: [arm, arm64, riscv64]
+  gcc-15-cross:
+    - image: gcc-15 kselftest kernelci
+      arches: [loongarch, powerpc, s390]
+  gcc-16-arm:
+    - image: gcc-16 kselftest kernelci
+      arches: [arm, arm64]
+    - image: gcc-16 perf kernelci
+      arches: [arm64]
+  gcc-16-cross:
+    - image: gcc-16 kselftest kernelci
+      arches: [loongarch, powerpc, s390]
+  gcc-16-arc-mips-riscv64:
+    - image: gcc-16 kselftest kernelci
+      arches: [arc, mips, riscv64]
+  gcc-forky-x86:
+    - image: gcc-15 kselftest kernelci
+      arches: [x86]
+    - image: gcc-16 kselftest kernelci
+      arches: [x86]
+
+# These groups also run with SKIP_COMPILER_IMAGES, including KUnit.
+misc:
+  gcc-14-x86:
+    - image: gcc-14 kunit kernelci
+      arches: [x86]
+  gcc-forky-x86:
+    - image: gcc-16 kunit kernelci
+      arches: [x86]
+  kernelci:
+    - image: kernelci
+    - image: kernelci api
+    - image: kernelci pipeline
+      # With spare runners, start the long Pipeline build independently.
+      group_without_compilers: pipeline
+    - image: kernelci lava-callback
+  k8s:
+    - image: k8s kernelci
+  qemu:
+    - image: qemu
+  buildroot:
+    - image: buildroot kernelci
+  debos:
+    - image: debos kernelci
+  cvehound:
+    - image: cvehound kernelci
