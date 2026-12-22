@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Exercise the production image handoff without a registry or cluster."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,24 +17,30 @@ DIGEST = "sha256:" + "a" * 64
 
 
 def workflow(name):
+    """Read an Actions workflow without interpreting 'on' as a boolean."""
     file = ROOT / ".github" / "workflows" / f"{name}.yml"
     return yaml.load(file.read_text(), Loader=yaml.BaseLoader)
 
 
 def executable(path, script):
+    """Make a shell stub for an external command."""
     path.write_text("#!/bin/bash\nset -eu\n" + script)
     path.chmod(0o755)
 
 
 class ProductionWorkflowTests(unittest.TestCase):
+    """Verify the deployment inputs and image publication contract."""
+
     def setUp(self):
         self.prod = workflow("production")
         self.jobs = self.prod["jobs"]
         self.images = workflow("docker_images")
-        self.matrix = self.images["jobs"]["docker-misc-build"]
+        self.prepare = self.images["jobs"]["prepare"]
+        self.matrix = self.images["jobs"]["build"]
         self.deploy = self.jobs["deploy-k8s-production"]["steps"]
 
     def test_preflight_precedes_tagging_and_the_same_sources_are_used(self):
+        """The tagged, built and deployed revisions must match."""
         self.assertEqual(list(self.prod["on"]), ["workflow_dispatch"])
         self.assertEqual(
             self.prod["concurrency"]["cancel-in-progress"], "false"
@@ -71,8 +79,20 @@ class ProductionWorkflowTests(unittest.TestCase):
         self.assertEqual(
             checkouts["kernelci/kernelci-pipeline"], refs["PIPELINE_REF"]
         )
+        sources = {s["id"]: s for s in self.prepare["steps"] if "id" in s}
+        for repo in ("core", "api", "pipeline"):
+            ref = repo.upper() + "_REF"
+            self.assertEqual(
+                sources[repo]["with"]["ref"],
+                "${{ inputs." + ref + " || env.USER_GIT_BRANCH }}",
+            )
+            self.assertEqual(
+                sources["render"]["env"][repo.upper() + "_REV"],
+                "${{ steps." + repo + ".outputs.commit }}",
+            )
 
     def test_missing_revision_cannot_fall_back_to_a_branch(self):
+        """Missing production inputs must fail before publication."""
         mirror = self.images["jobs"]["mirror-base-images"]["steps"]
         for step in (mirror[0], self.deploy[0]):
             env = dict.fromkeys(step["env"], "a" * 40)
@@ -80,101 +100,214 @@ class ProductionWorkflowTests(unittest.TestCase):
             subprocess.run(command, env=env, check=True)
             for key in env:
                 with self.subTest(key=key):
-                    result = subprocess.run(command, env={**env, key: ""})
+                    result = subprocess.run(
+                        command, env={**env, key: ""}, check=False
+                    )
                     self.assertNotEqual(result.returncode, 0)
 
-    def run_publish(self, tag, digests):
-        # Use the real KCI image naming command. Stub build, push and inspect.
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        work = Path(tmp.name)
-        for name in ("core", "api", "pipeline"):
-            (work / f"kernelci-{name}").mkdir()
-        executable(
-            work / "git",
-            """
-[[ "$*" == "rev-parse HEAD" ]]
-echo "${PWD##*-}-head"
-""",
+    def render(self, branch="main", skip=False):
+        """Run the actual workflow command against the local templates."""
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        core = work / "kernelci-core"
+        core.mkdir()
+        (core / "config").symlink_to(ROOT / "config")
+        executable(core / "kci", 'exec "$PYTHON" "$KCI" "$@"')
+        steps = self.prepare["steps"]
+        step = next(s for s in steps if s.get("id") == "render")
+        output = work / "output"
+        env = {
+            "PATH": os.environ["PATH"],
+            "KCI": str(ROOT / "kci"),
+            "PYTHON": sys.executable,
+            "USER_GIT_OWNER": "kernelci",
+            "USER_GIT_BRANCH": branch,
+            "BASE_IMAGE_REGISTRY": "registry.invalid",
+            "SKIP_COMPILER_IMAGES": str(skip).lower(),
+            "GITHUB_OUTPUT": str(output),
+            "CORE_REV": "c" * 40,
+            "API_REV": "a" * 40,
+            "PIPELINE_REV": "b" * 40,
+        }
+        subprocess.run(
+            ["bash", "-ec", step["run"]], env=env, cwd=core, check=True
         )
-        executable(
-            work / "kernelci-core/kci",
-            """
-case "$1 $2" in
-    "docker name") exec "$PYTHON" "$KCI" "$@" ;;
-    "docker build") echo "$*" > ../build ;;
-    *) exit 1 ;;
-esac
-""",
+        groups = json.loads(output.read_text().removeprefix("groups="))
+        plans = work / "plans"
+        self.assertCountEqual(groups, [p.name for p in plans.iterdir()])
+        return plans, self.check_plans(plans, groups, env)
+
+    def check_plans(self, plans, groups, env):
+        """Every tag has one recipe and uses the selected revisions."""
+        tags = []
+        for group in groups:
+            directory = plans / group
+            bake = json.loads((directory / "docker-bake.json").read_text())
+            self.assertCountEqual(
+                bake["group"]["default"]["targets"], bake["target"]
+            )
+            for target in bake["target"].values():
+                self.assertTrue((directory / target["dockerfile"]).is_file())
+                args = target["args"]
+                self.assertEqual(
+                    args["BASE_IMAGE_REGISTRY"], env["BASE_IMAGE_REGISTRY"]
+                )
+                for repo in ("core", "api", "pipeline"):
+                    self.assertEqual(
+                        args[f"{repo}_rev"], env[f"{repo.upper()}_REV"]
+                    )
+                tags.extend(target["tags"])
+        self.assertEqual(len(tags), len(set(tags)))
+        return set(tags)
+
+    def test_bake_targets_share_expensive_dockerfile_steps(self):
+        """Keep common installs before the first differing instruction."""
+        plans, _ = self.render()
+        for group, pattern, shared in (
+            ("kernelci", "*", "WORKDIR /home/kernelci"),
+            ("gcc-forky-x86", "*", "pip3 install dtschema"),
+            ("gcc-16-arm", "*-arm64-*", "gcc-16-aarch64-linux-gnu"),
+            ("clang-23-arm", "*", "clang-23 lld-23 llvm-23"),
+        ):
+            with self.subTest(group=group):
+                recipes = [
+                    p.read_text().strip().splitlines()
+                    for p in (plans / group).glob(pattern + ".Dockerfile")
+                ]
+                self.assertGreater(len(recipes), 1)
+                common = "\n".join(os.path.commonprefix(recipes))
+                self.assertIn("pip install .[dev]", common)
+                self.assertIn("tuxmake==", common)
+                self.assertIn(shared, common)
+
+    def test_staging_builds_the_same_images_and_can_skip_compilers(self):
+        """Staging changes the prefix and keeps both KUnit targets on skip."""
+        staging = workflow("staging")["jobs"]["call-docker-build"]["with"]
+        self.assertEqual(
+            staging["SKIP_COMPILER_IMAGES"],
+            "${{ inputs.SKIP_COMPILER_IMAGES }}",
         )
+        self.assertEqual(self.prepare["needs"], "mirror-base-images")
+        self.assertEqual(self.matrix["needs"], "prepare")
+        self.assertEqual(self.matrix["strategy"]["fail-fast"], "false")
+        self.assertEqual(
+            self.matrix["strategy"]["matrix"]["group"],
+            "${{ fromJSON(needs.prepare.outputs.groups) }}",
+        )
+        _, production = self.render()
+        _, full = self.render(staging["GIT_BRANCH"])
+        plans, misc = self.render(staging["GIT_BRANCH"], skip=True)
+        prefix = "ghcr.io/kernelci/"
+        self.assertEqual(
+            full, {s.replace(prefix, prefix + "staging-") for s in production}
+        )
+        self.assertTrue(misc < full)
+        for version in (14, 16):
+            gcc = f"{prefix}staging-gcc-{version}:"
+            self.assertIn(gcc + "x86-kunit-kernelci", misc)
+            self.assertIn(gcc + "arm64-perf-kernelci", full - misc)
+            self.assertIn(gcc + "x86-kselftest-kernelci", full - misc)
+        self.assertTrue(
+            all("-kselftest-" in s or "-perf-" in s for s in full - misc)
+        )
+        result, output, pushed = self.run_publish(plans / "kernelci")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kernelci/staging-kernelci:api", pushed)
+        self.assertEqual(output, "")
+        pipeline = "kernelci/staging-kernelci:pipeline"
+        self.assertNotIn(pipeline, pushed)
+        result, output, pushed = self.run_publish(plans / "pipeline")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(pushed, ["ghcr.io/" + pipeline, pipeline])
+        self.assertEqual(output, "")
+
+    def run_publish(self, directory, digests="", fail=""):
+        """Run publication with a fake registry and no retry delay."""
+        executable(directory / "sleep", 'echo "$1" >> delays')
         executable(
-            work / "docker",
+            directory / "docker",
             """
 case "$1" in
     tag) [[ "$2" == "ghcr.io/$3" ]] ;;
-    push) echo "$2" > ../pushed ;;
-    image) [[ "$2" == inspect && "$3" == "$(cat ../pushed)" ]]
-           echo "$DIGESTS" ;;
+    push) echo "$2" >> pushed
+          [[ "$2" != "$FAIL" ]] ;;
+    image) [[ "$2" == inspect && "$3" == "$(tail -n 1 pushed)" ]]
+           case "$3" in
+             kernelci/kernelci:api) echo "$DIGESTS" ;;
+             kernelci/kernelci:pipeline)
+                 echo "docker.io/kernelci/kernelci@$PIPELINE_DIGEST" ;;
+             kernelci/kernelci:lava-callback)
+                 echo "kernelci/kernelci@$CALLBACK_DIGEST" ;;
+             *) exit 1 ;;
+           esac ;;
     *) exit 1 ;;
 esac
 """,
         )
-        step = next(s for s in self.matrix["steps"] if s.get("id") == "publish")
-        self.assertIn(
-            f"kernelci {tag}", self.matrix["strategy"]["matrix"]["kcicmd"]
-        )
-        command = step["run"].replace("${{ matrix.kcicmd }}", f"kernelci {tag}")
-        output = work / "output"
-        output.touch()
+        steps = self.matrix["steps"]
+        step = next(s for s in steps if s.get("id") == "publish")
+        output = directory / "output"
+        output.write_text("")
+        (directory / "pushed").write_text("")
         result = subprocess.run(
-            ["bash", "-ec", command],
+            ["bash", "-ec", step["run"]],
             env={
-                "PATH": str(work) + os.pathsep + os.environ["PATH"],
-                "HOME": str(work),
-                "KCI": str(ROOT / "kci"),
-                "PYTHON": sys.executable,
-                "BASE_IMAGE_REGISTRY": "registry.invalid",
+                "PATH": str(directory) + os.pathsep + os.environ["PATH"],
                 "GITHUB_OUTPUT": str(output),
                 "DIGESTS": digests,
+                "PIPELINE_DIGEST": "sha256:" + "c" * 64,
+                "CALLBACK_DIGEST": "sha256:" + "d" * 64,
+                "FAIL": fail,
             },
-            cwd=work,
+            cwd=directory,
             text=True,
             capture_output=True,
+            check=False,
         )
-        self.assertEqual(
-            (work / "pushed").read_text().strip(), f"kernelci/kernelci:{tag}"
+        return (
+            result,
+            output.read_text(),
+            (directory / "pushed").read_text().splitlines(),
         )
-        for repo in ("core", "api", "pipeline"):
-            self.assertIn(
-                f"{repo}_rev={repo}-head", (work / "build").read_text()
-            )
-        return result, output.read_text()
 
     def test_each_image_exports_its_own_hub_digest_to_helm(self):
-        outputs = self.images["on"]["workflow_call"]["outputs"]
+        """Use Docker Hub digests for all three services in one group."""
         command = "bash kubernetes/helm/deploy.sh update"
-        update = next(s for s in self.deploy if s.get("run") == command)
-        env = update["env"]
+        env = next(s["env"] for s in self.deploy if s.get("run") == command)
+        outputs = self.images["on"]["workflow_call"]["outputs"]
         self.assertEqual(
             env["PIPELINE_CHECKOUT_DIR"],
             "${{ github.workspace }}/kernelci-pipeline",
         )
-        for tag in ("api", "pipeline", "lava-callback"):
+        plans, _ = self.render()
+        digests = "ghcr.io/kernelci/kernelci@sha256:" + "b" * 64
+        result, output, pushed = self.run_publish(
+            plans / "kernelci", digests + "\nkernelci/kernelci@" + DIGEST
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        images = [
+            "kernelci/kernelci" + tag
+            for tag in ("", ":api", ":pipeline", ":lava-callback")
+        ]
+        self.assertCountEqual(
+            pushed, images + ["ghcr.io/" + name for name in images]
+        )
+        actual = dict(line.split("=") for line in output.splitlines())
+        for tag, digit in (
+            ("api", "a"),
+            ("pipeline", "c"),
+            ("lava-callback", "d"),
+        ):
             with self.subTest(tag=tag):
                 key = tag.removeprefix("lava-") + "_digest"
-                digests = "ghcr.io/kernelci/kernelci@sha256:" + "b" * 64
-                result, output = self.run_publish(
-                    tag, digests + "\nkernelci/kernelci@" + DIGEST
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output, f"{key}={DIGEST}\n")
+                self.assertEqual(actual[key], "sha256:" + digit * 64)
                 self.assertEqual(
                     self.matrix["outputs"][key],
                     "${{ steps.publish.outputs." + key + " }}",
                 )
                 self.assertEqual(
                     outputs[key]["value"],
-                    "${{ jobs.docker-misc-build.outputs." + key + " }}",
+                    "${{ jobs.build.outputs." + key + " }}",
                 )
                 variable = tag.upper().replace("-", "_") + "_IMAGE_DIGEST"
                 self.assertEqual(
@@ -183,6 +316,8 @@ esac
                 )
 
     def test_missing_malformed_and_ambiguous_digests_stop_publication(self):
+        """Reject a missing, malformed or ambiguous Docker Hub digest."""
+        plans, _ = self.render()
         hub = "kernelci/kernelci@"
         for digests in (
             "ghcr.io/" + hub + DIGEST,
@@ -190,6 +325,21 @@ esac
             (hub + DIGEST + "\n") * 2,
         ):
             with self.subTest(digests=digests):
-                result, output = self.run_publish("api", digests)
+                result, output, _ = self.run_publish(
+                    plans / "kernelci", digests
+                )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(output, "")
+
+    def test_push_retries_then_stops_on_registry_failure(self):
+        """Give up after the same three attempts as kci docker build."""
+        plans, _ = self.render()
+        directory = plans / "kernelci"
+        name = "ghcr.io/kernelci/kernelci"
+        result, output, pushed = self.run_publish(directory, fail=name)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(pushed, [name] * 3)
+        self.assertEqual(
+            (directory / "delays").read_text().splitlines(), ["5", "10"]
+        )
+        self.assertEqual(output, "")

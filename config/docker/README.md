@@ -1,89 +1,91 @@
 ## Prerequisites
 
-The `kci docker` tool only requires Python 3 and the `docker` and `jinja2`
-packages.  To install all this on a Debian-based distribution:
+Run the commands below from the repository root. Install the KCI dependencies
+in a Python virtual environment. Building a group also requires Docker Buildx.
 
-```
-sudo apt update
-sudo apt install -y python3 python3-pip
-pip3 install -r requirements.txt
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements.txt
 ```
 
-## Docker images and tag names
+## Staging and production builds
 
 Local builds pull their base images from Docker Hub. Before each staging or
 production build, the `mirror-base-images` job copies new or changed base images
-to KernelCI's packages under `ghcr.io/kernelci/mirror`. Both build matrices
-select those copies with the `BASE_IMAGE_REGISTRY` build argument. When adding
+to KernelCI's packages under `ghcr.io/kernelci/mirror`. The builds select those
+copies with the `BASE_IMAGE_REGISTRY` build argument. When adding
 a base image or changing its tag, update the list in
 [`docker_images.yml`](../../.github/workflows/docker_images.yml).
 
-The base name for each Docker image follows the main application contained in
-the image.  For example: `clang-14`, `gcc-10`, `k8s`, `kernelci`.  Then the tag
-is composed of an optional kernel CPU architecture name when applicable
-(currently only with GCC images) followed by optional additional fragments.  A
-prefix must be provided to specify the Docker Hub account where the image should be
-pushed, or for local name spaces.  The overall pattern looks like this:
+The workflow checks out Core, API and Pipeline once. It renders the Dockerfiles
+and Bake definitions from [`images.yaml`](images.yaml) at the selected Core
+revision. This lets staging test a new image alongside its templates without
+changing the workflow. Production uses the three revisions passed by the
+release workflow.
+
+Each named group runs on one runner. Buildx Bake shares identical steps and
+runs independent steps in parallel. For example, the arm64 perf and kselftest
+images share the host tools, Core, TuxMake and the cross compiler. Keep related
+images together and limit group sizes to fit the runner's disk. A failed build
+prevents publication of its group. Other groups continue.
+
+Add compiler targets under `compiler` and images needed even when
+`SKIP_COMPILER_IMAGES` is set under `misc`. Groups with the same name in both
+sections run together in a full build. This lets KUnit share the x86 compiler
+with kselftest and still build on its own when compilers are skipped. A misc
+image can set `group_without_compilers` to use a different group in that mode.
+Pipeline uses a spare runner so its longer build can run alongside the other
+services.
+
+To inspect a group locally and build it without publishing, use a fresh output
+directory and a local prefix.
+
+```sh
+plans=$(mktemp -d)
+./kci docker generate-bake "$plans" --prefix=local/ --build-arg core_rev=main
+(cd "$plans/gcc-16-arm" && docker buildx bake --print)
+(cd "$plans/gcc-16-arm" && docker buildx bake --load)
+```
+
+The command prints a JSON list of group names. It accepts
+`--skip-compiler-images` and the same `--build-arg` options as `kci docker build`.
+Build arguments are stored in the generated files. Keep credentials out of
+them. Single-image builds retain their original compiler cache order so a
+change in `core_rev` can reuse the toolchain.
+
+## Docker images and tag names
+
+The image name identifies the main tool or service, such as `clang-23`,
+`gcc-16`, `k8s` or `kernelci`. The tag can include a target CPU architecture
+followed by optional fragments. Use a prefix to select a registry and namespace.
 
     {{ prefix }}{{ image }}:{{ arch }}{{ -fragment1 }}{{ -fragment2 }}{{ ... }}
 
-The fragment names are additional features to be added to the image.  These are
-typically useful when running jobs in a local shell all in the same container.
-For Kubernetes deployment in production, each step should be run in a separate
-container which would only include one application.
-
-Here are a few image names examples:
-
-* `kernelci/gcc-10:x86`
-* `kernelci/gcc-10:x86-kunit`
-* `my-image/gcc-10:x86-kunit-kernelci`
-* `kernelci/gcc-10:arm64-kselftest`
-* `kernelci/clang-14`
-* `kernelci/clang-14:kselftest`
-* `kernelci`
-* `kernelci/k8s`
-* `pipeline-dev/k8s-kernelci`
+Fragments add features to the image. For example,
+`kernelci/gcc-16:x86-kunit-kernelci` includes the GCC 16 toolchain, KUnit
+dependencies and Core tools. Its staging counterpart on GHCR is
+`ghcr.io/kernelci/staging-gcc-16:x86-kunit-kernelci`.
 
 ## Command line syntax
 
-See `kci docker --help` for the full details about how to use the tool.  It
-generates a `Dockerfile` on the fly based on Jinja2 templates then builds it
-and tags it with the Python SDK directly.  It's possible to dump it in a
-`Dockerfile` and do a manual build.  Here are a few examples to get started:
+Use `name` and `generate` to inspect an image without building it.
 
-Get the full name of a Docker image without building it:
+```sh
+./kci docker name gcc-16 kunit kernelci --arch=x86 --prefix=kernelci/
+./kci docker generate gcc-16 kunit kernelci --arch=x86
+```
 
-    $ ./kci docker name gcc-10 kernelci --arch=x86 --prefix=kernelci/
-    kernelci/gcc-10:x86-kernelci
+For individual builds, `kci docker build` renders a Dockerfile from the same
+Jinja2 templates and builds and tags the image through the Python Docker SDK.
+The following examples build a plain toolchain, a compiler with kselftest
+and Core tools, and a Core image at a specified revision.
 
-Build an image with GCC only and a local prefix:
-
-    $ ./kci docker build gcc-10 --arch=x86 --prefix=my-stuff/ --verbose
-    Building my-stuff/gcc-10:x86
-    $ docker images | grep my-stuff
-    my-stuff/gcc-10                  x86                  8deb3fdc7ad9   17 seconds ago   584MB
-
-Build an image with just the KernelCI core tools:
-
-    $ ./kci docker build kernelci --prefix=my-stuff/
-    Building my-stuff/kernelci
-
-The plain images with just the compiler toolchains can be used to build Linux
-kernels and related things such as KUnit and kselftest etc.  However they don't
-contain the KernelCI core tools such as `kci_build`.  With the new pipeline,
-when running tests in a local shell, typically the job will directly send the
-result to the API from the same container.  That's where having mixed images
-with both the compiler and KernelCI core tools.
-
-For example, to build an image with Clang 14 and extra kselftest tools
-installed, as well as the KernelCI core tools:
-
-    $ ./kci docker build clang-14 kselftest kernelci --prefix=my-stuff/
-    Building my-stuff/clang-14:kselftest-kernelci
-
-Build the `kernelci` image with a particular revision using `--build-arg`:
-
-    ./kci docker build kernelci --build-arg core_rev=staging-20220728.1 --prefix=kernelci/
+```sh
+./kci docker build gcc-16 --arch=x86 --prefix=local/ --verbose
+./kci docker build clang-23 kselftest kernelci --arch=arm64 --prefix=local/
+./kci docker build kernelci --build-arg core_rev=main --prefix=local/
+```
 
 ## Perf build dependencies
 

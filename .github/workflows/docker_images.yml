@@ -29,13 +29,13 @@ on:
     outputs:
       api_digest:
         description: 'Docker Hub API image digest'
-        value: ${{ jobs.docker-misc-build.outputs.api_digest }}
+        value: ${{ jobs.build.outputs.api_digest }}
       pipeline_digest:
         description: 'Docker Hub Pipeline image digest'
-        value: ${{ jobs.docker-misc-build.outputs.pipeline_digest }}
+        value: ${{ jobs.build.outputs.pipeline_digest }}
       callback_digest:
         description: 'Docker Hub LAVA callback image digest'
-        value: ${{ jobs.docker-misc-build.outputs.callback_digest }}
+        value: ${{ jobs.build.outputs.callback_digest }}
 
 env:
   USER_GIT_OWNER: ${{ inputs.GIT_OWNER }}
@@ -83,254 +83,153 @@ jobs:
             skopeo copy --retry-times 3 --all --preserve-digests "${source%:*}@$digest" "$mirror"
           done
 
-  docker-compiler-build:
+  prepare:
     needs: mirror-base-images
-    strategy:
-      fail-fast: false
-      matrix:
-        kciarch: [ 'arc', 'arm', 'armv5', 'arm64', 'x86', 'mips', 'riscv64',
-                   'powerpc', 's390', 'loongarch' ]
-        kcicmd: [ 'clang-21 kselftest kernelci',
-                  'clang-23 kselftest kernelci',
-                  'gcc-14 kselftest kernelci',
-                  'gcc-15 kselftest kernelci'
-                   ]
-        exclude:
-          # No Clang templates for these architectures yet
-          - kciarch: 'arc'
-            kcicmd: 'clang-21 kselftest kernelci'
-          - kciarch: 'powerpc'
-            kcicmd: 'clang-21 kselftest kernelci'
-          - kciarch: 's390'
-            kcicmd: 'clang-21 kselftest kernelci'
-          - kciarch: 'loongarch'
-            kcicmd: 'clang-21 kselftest kernelci'
-          - kciarch: 'arc'
-            kcicmd: 'clang-23 kselftest kernelci'
-          - kciarch: 'powerpc'
-            kcicmd: 'clang-23 kselftest kernelci'
-          - kciarch: 's390'
-            kcicmd: 'clang-23 kselftest kernelci'
-          - kciarch: 'loongarch'
-            kcicmd: 'clang-23 kselftest kernelci'
-          # no gcc-15 for arc (prebuilt toolchain), armv5 (armel dropped in forky)
-          # or mips (mips cross gcc-15 not in forky, Debian #1115574)
-          - kciarch: 'arc'
-            kcicmd: 'gcc-15 kselftest kernelci'
-          - kciarch: 'armv5'
-            kcicmd: 'gcc-15 kselftest kernelci'
-          - kciarch: 'mips'
-            kcicmd: 'gcc-15 kselftest kernelci'
-        include:
-          - kciarch: 'arm64'
-            kcicmd: 'gcc-14 perf kernelci'
-          - kciarch: 'arm'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'arm64'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'riscv64'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'x86'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'powerpc'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 's390'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'loongarch'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'arc'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'mips'
-            kcicmd: 'gcc-16 kselftest kernelci'
-          - kciarch: 'arm64'
-            kcicmd: 'gcc-16 perf kernelci'
-    if: ${{ !inputs.SKIP_COMPILER_IMAGES }}
     runs-on: ubuntu-latest
-    environment: deploydocker
+    permissions:
+      contents: read
+    outputs:
+      groups: ${{ steps.render.outputs.groups }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - name: Checkout
+      - name: Checkout kernelci-core
+        id: core
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: ${{ env.USER_GIT_OWNER }}/kernelci-core
           ref: ${{ inputs.CORE_REF || env.USER_GIT_BRANCH }}
-          submodules: recursive
-          fetch-depth: 0
+          persist-credentials: false
           path: kernelci-core
-      - name: Prepare necessary tools
-        run: |
-          pip3 install --upgrade pip
-          cd kernelci-core
-          python3 -m pip install -r requirements-dev.txt --break-system-packages
-          sudo cp -R config /etc/kernelci/
-      - name: Cache apt packages
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9  # v1.6.3
+      - name: Checkout kernelci-api
+        id: api
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          packages: python3-pip git docker.io python3-docker
-          version: 1.0
-      - name: Make sure docker is running
+          repository: ${{ env.USER_GIT_OWNER }}/kernelci-api
+          ref: ${{ inputs.API_REF || env.USER_GIT_BRANCH }}
+          persist-credentials: false
+          path: kernelci-api
+      - name: Checkout kernelci-pipeline
+        id: pipeline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.USER_GIT_OWNER }}/kernelci-pipeline
+          ref: ${{ inputs.PIPELINE_REF || env.USER_GIT_BRANCH }}
+          persist-credentials: false
+          path: kernelci-pipeline
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: kernelci-core/requirements.txt
+      - name: Install KCI dependencies
+        working-directory: kernelci-core
+        run: python3 -m pip install -r requirements.txt
+      - name: Render image groups at the selected revisions
+        id: render
+        working-directory: kernelci-core
+        env:
+          CORE_REV: ${{ steps.core.outputs.commit }}
+          API_REV: ${{ steps.api.outputs.commit }}
+          PIPELINE_REV: ${{ steps.pipeline.outputs.commit }}
+          SKIP_COMPILER_IMAGES: ${{ inputs.SKIP_COMPILER_IMAGES }}
         run: |
-          sudo systemctl start docker
-          sudo systemctl status docker
-      - name: Dockerhub login by token
-        run: |
-          echo ${{ secrets.DOCKERHUB_TOKEN }} | docker login -u ${{ secrets.DOCKERHUB_USERNAME }} --password-stdin
-      - name: Log in to the Container registry
+          set -euo pipefail
+          : "${CORE_REV:?}" "${API_REV:?}" "${PIPELINE_REV:?}"
+          prefix=ghcr.io/kernelci/
+          if [[ "$USER_GIT_BRANCH" != main ]]; then
+            prefix+=staging-
+          fi
+          options=()
+          if [[ "$SKIP_COMPILER_IMAGES" == true ]]; then
+            options+=(--skip-compiler-images)
+          fi
+          groups=$(./kci docker generate-bake ../plans "${options[@]}" --prefix="$prefix" \
+            --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
+            --build-arg "core_rev=$CORE_REV" --build-arg "api_rev=$API_REV" \
+            --build-arg "pipeline_rev=$PIPELINE_REV" \
+            --build-arg "core_url=https://github.com/$USER_GIT_OWNER/kernelci-core.git" \
+            --build-arg "api_url=https://github.com/$USER_GIT_OWNER/kernelci-api.git" \
+            --build-arg "pipeline_url=https://github.com/$USER_GIT_OWNER/kernelci-pipeline.git")
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+      - name: Upload Dockerfiles and Bake definitions
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: docker-plans-${{ github.run_attempt }}
+          path: plans
+          if-no-files-found: error
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: deploydocker
+    permissions:
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.prepare.outputs.groups) }}
+    outputs:
+      api_digest: ${{ steps.publish.outputs.api_digest }}
+      pipeline_digest: ${{ steps.publish.outputs.pipeline_digest }}
+      callback_digest: ${{ steps.publish.outputs.callback_digest }}
+    defaults:
+      run:
+        working-directory: plans/${{ matrix.group }}
+    steps:
+      - name: Download Dockerfiles and Bake definitions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          merge-multiple: true
+          path: plans
+      - name: Log in to Docker Hub
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Log in to GHCR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: build base kernelci docker image for main branch
-        if: ${{ env.USER_GIT_BRANCH == 'main' }}
-        run: |
-          cd kernelci-core
-          core_rev=$(git rev-parse HEAD)
-          core_url=$(git remote get-url origin)
-          kci_arg=(--build-arg "core_rev=$core_rev" --prefix=ghcr.io/kernelci/ --build-arg "core_url=$core_url")
-          ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            "${kci_arg[@]}" ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }}
-          NAME=$(./kci docker name --prefix=ghcr.io/kernelci/ ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
-          DHNAME=$(./kci docker name --prefix=kernelci/ ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
-          docker tag "$NAME" "$DHNAME"
-          docker push "$DHNAME"
-      - name: build base kernelci docker image for other branches
-        if: ${{ env.USER_GIT_BRANCH != 'main' }}
-        run: |
-          cd kernelci-core
-          core_rev=$(git rev-parse HEAD)
-          core_url=$(git remote get-url origin)
-          echo "core_rev=$core_rev core_url=$core_url"
-          kci_arg=(--build-arg "core_rev=$core_rev" --prefix=ghcr.io/kernelci/staging- --build-arg "core_url=$core_url")
-          ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            "${kci_arg[@]}" ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }}
-          NAME=$(./kci docker name --prefix=ghcr.io/kernelci/staging- ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
-          DHNAME=$(./kci docker name --prefix=kernelci/staging- ${{ matrix.kcicmd }} --arch ${{ matrix.kciarch }})
-          docker tag "$NAME" "$DHNAME"
-          docker push "$DHNAME"
-
-  docker-misc-build:
-    needs: mirror-base-images
-    # Only the matching matrix leg sets each output.
-    outputs:
-      api_digest: ${{ steps.publish.outputs.api_digest }}
-      pipeline_digest: ${{ steps.publish.outputs.pipeline_digest }}
-      callback_digest: ${{ steps.publish.outputs.callback_digest }}
-    strategy:
-      fail-fast: false
-      matrix:
-        kcicmd: [ 'gcc-14 kunit kernelci --arch x86',
-                  'gcc-16 kunit kernelci --arch x86',
-                  'rustc-1.74 kselftest kernelci --arch x86',
-                  'rustc-1.75 kselftest kernelci --arch x86',
-                  'kernelci',
-                  'kernelci api',
-                  'kernelci pipeline',
-                  'kernelci lava-callback',
-                  'k8s kernelci',
-                  'qemu',
-                  'buildroot kernelci',
-                  'debos kernelci',
-                  'cvehound kernelci',
-                   ]
-        exclude:
-          - kcicmd: 'rustc-1.74 kselftest kernelci --arch x86'
-          - kcicmd: 'rustc-1.75 kselftest kernelci --arch x86'
-    runs-on: ubuntu-latest
-    environment: deploydocker
-    steps:
-      - name: Checkout kernelci-core
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          repository: ${{ env.USER_GIT_OWNER }}/kernelci-core
-          ref: ${{ inputs.CORE_REF || env.USER_GIT_BRANCH }}
-          fetch-depth: 0
-          path: kernelci-core
-      - name: Checkout kernelci-pipeline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          repository: ${{ env.USER_GIT_OWNER }}/kernelci-pipeline
-          ref: ${{ inputs.PIPELINE_REF || env.USER_GIT_BRANCH }}
-          fetch-depth: 0
-          path: kernelci-pipeline
-      - name: Checkout kernelci-api
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          repository: ${{ env.USER_GIT_OWNER }}/kernelci-api
-          ref: ${{ inputs.API_REF || env.USER_GIT_BRANCH }}
-          fetch-depth: 0
-          path: kernelci-api
-      - name: Prepare necessary tools
-        run: |
-          pip3 install --upgrade pip
-          cd kernelci-core
-          python3 -m pip install -r requirements-dev.txt --break-system-packages
-          sudo cp -R config /etc/kernelci/
-      - name: Cache apt packages
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9  # v1.6.3
-        with:
-          packages: python3-pip git docker.io python3-docker
-          version: 1.0
-      - name: Make sure docker is running
-        run: |
-          sudo systemctl start docker
-          sudo systemctl status docker
-      - name: Dockerhub login by token
-        run: |
-          echo ${{ secrets.DOCKERHUB_TOKEN }} | docker login -u ${{ secrets.DOCKERHUB_USERNAME }} --password-stdin
-      - name: Log in to the Container registry
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
-        with:
-          registry: ghcr.io
-          username: kernelci
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: build base kernelci docker image for main branch
+      - name: Build related images together
+        run: docker buildx bake --progress=plain --load
+      - name: Publish the group to GHCR and Docker Hub
         id: publish
-        if: ${{ env.USER_GIT_BRANCH == 'main' }}
         run: |
           set -euo pipefail
-          cd kernelci-core
-          core_rev=$(git rev-parse HEAD)
-          cd ../kernelci-api
-          api_rev=$(git rev-parse HEAD)
-          cd ../kernelci-pipeline
-          pipeline_rev=$(git rev-parse HEAD)
-          cd ../kernelci-core
-          kci_arg=(--build-arg "core_rev=$core_rev" --build-arg "api_rev=$api_rev"
-                   --build-arg "pipeline_rev=$pipeline_rev" --prefix=ghcr.io/kernelci/)
-          ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            "${kci_arg[@]}" ${{ matrix.kcicmd }}
-          NAME=$(./kci docker name --prefix=ghcr.io/kernelci/ ${{ matrix.kcicmd }})
-          DHNAME=$(./kci docker name --prefix=kernelci/ ${{ matrix.kcicmd }})
-          docker tag "$NAME" "$DHNAME"
-          docker push "$DHNAME"
+          push_image() {
+            docker push "$1" && return 0
+            sleep 5
+            docker push "$1" && return 0
+            sleep 10
+            docker push "$1"
+          }
 
-          # Capture the digest of the image we just pushed, before leaving
-          # this runner. The same image is also tagged for GHCR.
-          case "$DHNAME" in
-            kernelci/kernelci:api) output=api_digest ;;
-            kernelci/kernelci:pipeline) output=pipeline_digest ;;
-            kernelci/kernelci:lava-callback) output=callback_digest ;;
-            *) exit 0 ;;
-          esac
-          digest=$(docker image inspect "$DHNAME" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
-            awk -F@ 'NF == 2 && ($1 == "kernelci/kernelci" || $1 == "docker.io/kernelci/kernelci") {print $2}')
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-          echo "$output=$digest" >> "$GITHUB_OUTPUT"
-      - name: build base kernelci docker image for other branches
-        if: ${{ env.USER_GIT_BRANCH != 'main' }}
-        run: |
-          cd kernelci-core
-          core_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
-          cd ../kernelci-api
-          api_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
-          cd ../kernelci-pipeline
-          pipeline_rev=$(git show --pretty=format:%H -s origin/${{ env.USER_GIT_BRANCH }})
-          cd ../kernelci-core
-          kci_arg=(--build-arg "core_rev=$core_rev" --build-arg "api_rev=$api_rev"
-                   --build-arg "pipeline_rev=$pipeline_rev" --prefix=ghcr.io/kernelci/staging-)
-          ./kci docker build --verbose --push --build-arg "BASE_IMAGE_REGISTRY=$BASE_IMAGE_REGISTRY" \
-            "${kci_arg[@]}" ${{ matrix.kcicmd }}
-          NAME=$(./kci docker name --prefix=ghcr.io/kernelci/staging- ${{ matrix.kcicmd }})
-          DHNAME=$(./kci docker name --prefix=kernelci/staging- ${{ matrix.kcicmd }})
-          docker tag "$NAME" "$DHNAME"
-          docker push "$DHNAME"
+          python3 - <<'PY' > images
+          import json
+          with open('docker-bake.json') as f:
+              for target in json.load(f)['target'].values():
+                  print(target['tags'][0])
+          PY
+          while read -r name; do
+            hub=${name#ghcr.io/}
+            push_image "$name"
+            docker tag "$name" "$hub"
+            push_image "$hub"
+
+            # Only production service images supply digests to Helm.
+            case "$hub" in
+              kernelci/kernelci:api) output=api_digest ;;
+              kernelci/kernelci:pipeline) output=pipeline_digest ;;
+              kernelci/kernelci:lava-callback) output=callback_digest ;;
+              *) continue ;;
+            esac
+            digest=$(docker image inspect "$hub" --format '{{range .RepoDigests}}{{println .}}{{end}}' |
+              awk -F@ 'NF == 2 && ($1 == "kernelci/kernelci" || $1 == "docker.io/kernelci/kernelci") {print $2}')
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+            echo "$output=$digest" >> "$GITHUB_OUTPUT"
+          done < images
