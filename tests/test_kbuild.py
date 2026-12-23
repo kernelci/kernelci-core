@@ -23,6 +23,7 @@ def _kbuild(tmp_path, compiler="clang-21", arch="x86_64"):
     kbuild._defconfig = "defconfig"
     kbuild._fragments = []
     kbuild._kconfig_adds = []
+    kbuild._remote_fragments = []
     kbuild._config_full = ""
     kbuild._backend = "tuxmake"
     kbuild._dtbs_check = True
@@ -324,9 +325,10 @@ class TestFragments:
             if p.startswith(("$(", "--kconfig-add="))
         ]
         assert added == [
-            first,
+            "CONFIG_A=y",
             f"{perf}/config",
-            second,
+            "CONFIG_TRACING=n",
+            "CONFIG_B=y",
             f"{perf}/arm64",
         ]
 
@@ -485,6 +487,55 @@ class TestFragments:
         assert result.returncode == 0
         expected = [f"--kconfig-add={path}"] if present else []
         assert result.stdout.splitlines() == [str(len(expected))] + expected
+
+    def _added(self, kbuild):
+        """Return the --kconfig-add values a shell passes to tuxmake"""
+        kbuild._kconfig_adds = kbuild._parse_fragments()
+        parts = kbuild._tuxmake_base(kbuild._af_dir, "defconfig", [])
+        result = subprocess.run(
+            ["bash", "-c", f"printf '%s\\n' {' '.join(parts)}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [
+            line.split("=", 1)[1]
+            for line in result.stdout.splitlines()
+            if line.startswith("--kconfig-add=")
+        ]
+
+    def test_settings_are_passed_to_tuxmake_inline(self, tmp_path):
+        settings = [
+            "CONFIG_A=y",
+            "CONFIG_B=m",
+            "CONFIG_C=n",
+            "CONFIG_D=-12",
+            "CONFIG_E=0xffFF",
+            "CONFIG_F=\"a $HOME `id` 'b' ; c\"",
+            'CONFIG_G=""',
+            "# CONFIG_H is not set",
+            f'CONFIG_EXTRA_FIRMWARE=" {"vendor/a_file.bin " * 90}"',
+        ]
+        kbuild = self._fragments(
+            tmp_path,
+            ["f", "CONFIG_LAST=y"],
+            {"f": {"configs": ["# a comment", "", *settings]}},
+        )
+
+        assert self._added(kbuild) == [*settings, "CONFIG_LAST=y"]
+        # The files are still kept with the other artifacts
+        assert kbuild._artifacts == ["fragments/0.config", "fragments/1.config"]
+
+    def test_remote_fragments_are_passed_as_a_file(self, tmp_path):
+        kbuild = self._fragments(
+            tmp_path, ["cip://4.4/x86.config", "CONFIG_B=y"], {}
+        )
+        kbuild._getcipfragment = lambda fragment: "CONFIG_A=y\n"
+
+        assert self._added(kbuild) == [
+            f"{kbuild._fragments_dir}/0.config",
+            "CONFIG_B=y",
+        ]
 
 
 class TestKselftestSuiteResults:

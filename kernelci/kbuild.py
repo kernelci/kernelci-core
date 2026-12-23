@@ -66,6 +66,9 @@ MAKE_FRAGMENT_TARGET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 TREE_FRAGMENT_PREFIX = "tree:"
 TREE_FRAGMENT_PATH = re.compile(r"[A-Za-z0-9._/-]+")
 
+# How a config file turns an option off
+UNSET_SETTING = re.compile(r"#\s*CONFIG_\w+\s+is\s+not\s+set")
+
 # Optional target libraries staged by the perf builder image.
 PERF_RUNTIME_DIR = "/opt/kernelci/perf-runtime"
 
@@ -220,6 +223,7 @@ class KBuild:
                 self._backend = "tuxmake"
             self._fragments = params["fragments"]
             self._fragment_configs = fragment_configs or {}
+            self._remote_fragments = []
             if "coverage" in self._fragments:
                 self._coverage = True
             else:
@@ -780,6 +784,7 @@ trap - ERR
             merge order
         """
         kconfig_adds = []
+        self._remote_fragments = []
 
         for idx, fragment in enumerate(self._fragments):
             content = ""
@@ -808,6 +813,8 @@ trap - ERR
                     part += 1
                     fragfile = self._write_config_fragment(name, value)
                     kconfig_adds.append(fragfile)
+                    if fragment.startswith(("cros://", "cip://")):
+                        self._remote_fragments.append(fragfile)
                     continue
 
                 directive = value
@@ -1116,6 +1123,21 @@ trap 'case $stage in
         self.addcmd(f"cp -a {runtime_dir}/. {install_dir}/")
         self.addcmd("fi")
 
+    @staticmethod
+    def _inline_settings(fragfile):
+        """Return the settings in a fragment file, to pass to tuxmake inline
+
+        This makes the command usable without the file.
+        """
+        with open(fragfile) as f:
+            lines = [line.strip() for line in f]
+        return [
+            line
+            for line in lines
+            if line
+            and (not line.startswith("#") or UNSET_SETTING.fullmatch(line))
+        ]
+
     def _tuxmake_base(self, output_dir, defconfig, extra_defconfigs):
         """Build the common tuxmake argument list for an invocation."""
         parts = [
@@ -1145,7 +1167,14 @@ trap 'case $stage in
                     f"[_tuxmake_base] Adding tree fragment if present: {path}"
                 )
             elif os.path.exists(entry):
-                parts.append(f"--kconfig-add={entry}")
+                if entry in self._remote_fragments:
+                    # Whole configs, too large for a command line
+                    parts.append(f"--kconfig-add={entry}")
+                else:
+                    parts += [
+                        shlex.quote(f"--kconfig-add={setting}")
+                        for setting in self._inline_settings(entry)
+                    ]
                 print(
                     "[_tuxmake_base] Adding fragment: "
                     f"{os.path.basename(entry)}"
