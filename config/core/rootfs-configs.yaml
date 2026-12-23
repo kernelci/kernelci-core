@@ -50,6 +50,7 @@ rootfs_configs:
       - libgdbm-compat4t64
       - libgdbm6t64
       - libhugetlbfs0
+      - libmbedtls21
       - libmnl0
       - libnuma1
       - libpam-cap
