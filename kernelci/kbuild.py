@@ -1134,9 +1134,9 @@ trap 'case $stage in
                 parts.append(f"--kconfig-add={entry}")
                 print(f"[_tuxmake_base] Adding make target: {entry}")
             elif entry.startswith(TREE_FRAGMENT_PREFIX):
-                path = os.path.join(
-                    self._srcdir, entry[len(TREE_FRAGMENT_PREFIX) :]
-                )
+                # Relative to the source tree, which the command runs in, so
+                # that the command can be used on another tree
+                path = entry[len(TREE_FRAGMENT_PREFIX) :]
                 parts.append(
                     f"$(if [ -f {path} ]; then echo --kconfig-add={path}; "
                     f'else echo "{path} not in this tree, skipping" >&2; fi)'
