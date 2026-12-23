@@ -325,9 +325,9 @@ class TestFragments:
         ]
         assert added == [
             first,
-            os.path.join(kbuild._srcdir, perf, "config"),
+            f"{perf}/config",
             second,
-            os.path.join(kbuild._srcdir, perf, "arm64"),
+            f"{perf}/arm64",
         ]
 
     def test_tree_files_are_merged_in_order(self, tmp_path):
@@ -354,9 +354,7 @@ class TestFragments:
         kbuild._kconfig_adds = kconfig_adds
         parts = kbuild._tuxmake_base(kbuild._af_dir, "defconfig", [])
         added = [p for p in parts if perf in p]
-        assert [
-            os.path.relpath(p.split()[3], kbuild._srcdir) for p in added
-        ] == [
+        assert [p.split()[3] for p in added] == [
             f"{perf}/config",
             f"{perf}/arm64",
         ]
@@ -452,13 +450,11 @@ class TestFragments:
 
         parts = kbuild._tuxmake_base(kbuild._af_dir, "defconfig", [])
 
-        path = os.path.join(
-            kbuild._srcdir, "tools/testing/selftests/arm64/config"
-        )
-        assert not os.path.exists(path)
+        path = "tools/testing/selftests/arm64/config"
         added = [p for p in parts if path in p]
         assert len(added) == 1
         assert f"--kconfig-add={path}" in added[0]
+        assert kbuild._srcdir not in added[0]
 
     @pytest.mark.parametrize("present", [True, False])
     def test_tuxmake_adds_a_tree_file_only_when_present(
@@ -466,13 +462,11 @@ class TestFragments:
     ):
         kbuild = _kbuild(tmp_path)
         kbuild._kconfig_adds = ["tree:tools/testing/selftests/arm64/config"]
-        path = os.path.join(
-            kbuild._srcdir, "tools/testing/selftests/arm64/config"
-        )
+        path = "tools/testing/selftests/arm64/config"
+        src = tmp_path / "linux"
+        (src / path).parent.mkdir(parents=True)
         if present:
-            os.makedirs(os.path.dirname(path))
-            with open(path, "w") as f:
-                f.write("CONFIG_X=y\n")
+            (src / path).write_text("CONFIG_X=y\n")
         parts = kbuild._tuxmake_base(kbuild._af_dir, "defconfig", [])
         added = next(p for p in parts if path in p)
 
@@ -483,6 +477,7 @@ class TestFragments:
                 f"set -eE -o pipefail; set -- {added}; "
                 'echo $#; for a; do echo "$a"; done',
             ],
+            cwd=src,
             capture_output=True,
             text=True,
         )
