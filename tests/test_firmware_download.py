@@ -128,7 +128,7 @@ def test_invalid_upstream_never_replaces_existing_complete_file(
     assert target.read_bytes() == previous
 
 
-def test_new_kubernetes_jobs_have_no_firmware_pvc_dependency():
+def _kubernetes_job():
     templates = Path(__file__).parents[1] / "config" / "runtime"
     template = Environment(loader=FileSystemLoader(templates)).get_template(
         "base/kubernetes.jinja2"
@@ -141,6 +141,18 @@ def test_new_kubernetes_jobs_have_no_firmware_pvc_dependency():
             k8s_storage_token_name="storage-key",
         )
     )
+    return job
+
+
+def test_kubernetes_jobs_know_their_image():
+    (container,) = _kubernetes_job()["spec"]["template"]["spec"]["containers"]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["KCI_RUNTIME_IMAGE"] == container["image"]
+    assert container["image"] == "kernelci/test:latest"
+
+
+def test_new_kubernetes_jobs_have_no_firmware_pvc_dependency():
+    job = _kubernetes_job()
     spec = job["spec"]["template"]["spec"]
     assert all(
         "persistentVolumeClaim" not in volume for volume in spec["volumes"]
