@@ -170,6 +170,17 @@ class TestFragments:
 
         assert "--kconfig-add=make:kselftest-merge" in parts
 
+    @pytest.mark.parametrize("image", ["ghcr.io/kernelci/gcc-14:arm64", None])
+    def test_image_is_recorded(self, tmp_path, monkeypatch, image):
+        monkeypatch.delenv("KCI_RUNTIME_IMAGE", raising=False)
+        if image:
+            monkeypatch.setenv("KCI_RUNTIME_IMAGE", image)
+
+        parts = _kbuild(tmp_path)._tuxmake_base("out", "defconfig", [])
+
+        recorded = [p for p in parts if p.startswith("--image")]
+        assert recorded == ([f"--image={image}"] if image else [])
+
     def test_make_target_is_run_by_the_make_backend(self, tmp_path):
         kbuild = _kbuild(tmp_path)
         kbuild._backend = "make"

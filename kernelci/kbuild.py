@@ -1147,6 +1147,11 @@ trap 'case $stage in
             f"--output-dir={output_dir}",
             f"--kconfig={defconfig}",
         ]
+        # Without a runtime this is only recorded. tuxmake would otherwise
+        # record its own default image, which is not the one in use.
+        image = os.environ.get("KCI_RUNTIME_IMAGE")
+        if image:
+            parts.append(shlex.quote(f"--image={image}"))
         for extra in extra_defconfigs:
             parts.append(f"--kconfig-add={extra}")
             print(f"[_tuxmake_base] Adding extra defconfig: {extra}")

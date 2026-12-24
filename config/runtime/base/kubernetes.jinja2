@@ -59,6 +59,9 @@ spec:
             memory: "8Gi"
 
         env:
+        - name: KCI_RUNTIME_IMAGE
+          value: "{{ runtime_image }}"
+
         - name: KCI_API_TOKEN
           valueFrom:
             secretKeyRef:
