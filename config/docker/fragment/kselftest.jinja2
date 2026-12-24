@@ -7,6 +7,14 @@
         {%- set libc6_pkgarch = ':' + sub_arch %}
         {%- set pkgarch = libc6_pkgarch %}
         RUN dpkg --add-architecture {{ sub_arch }}
+
+# Multi-Arch libraries need the same version on both architectures. When the
+# {{ sub_arch }} rebuild lags behind, apt prefers the newer native version and
+# cannot install the pair, so pin the native package to the matching version.
+RUN apt-get update && \
+    version=$(apt-cache policy libcap2:{{ sub_arch }} | awk '/Candidate:/ {print $2}') && \
+    printf 'Package: libcap2:%s\nPin: version %s\nPin-Priority: 1001\n' \
+        "$(dpkg --print-architecture)" "$version" > /etc/apt/preferences.d/libcap2
     {%- endif %}
 {%- endif %}
 RUN apt-get update && apt-get install --no-install-recommends -y \
