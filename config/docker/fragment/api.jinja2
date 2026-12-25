@@ -1,5 +1,6 @@
-# Install kernelci Python package from kernelci-core
 USER root
+{%- if not includes_core %}
+# Standalone API builds need Core. The kernelci image already installed it.
 ARG core_url=https://github.com/kernelci/kernelci-core.git
 ARG core_rev=main
 RUN apt-get update && apt-get install --no-install-recommends -y git
@@ -11,6 +12,7 @@ RUN python3 -m pip install . --break-system-packages
 RUN cp -R config /etc/kernelci/
 WORKDIR /root
 RUN rm -rf /tmp/kernelci-core
+{%- endif %}
 
 # Install kernelci-api Python package from kernelci-api
 ARG api_url=https://github.com/kernelci/kernelci-api.git

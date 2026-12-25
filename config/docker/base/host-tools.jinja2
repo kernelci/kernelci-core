@@ -1,4 +1,5 @@
 {%- extends 'base/debian.jinja2' -%}
+{%- set shared_kernelci_tools = grouped and fragments[-1:] == ['fragment/kernelci.jinja2'] %}
 
 {%- block packages %}
 # Host build tools
@@ -69,4 +70,10 @@ RUN wget -c https://storage.kernelci.org/pahole-1.31.tar.gz && \
     ldconfig && \
     cd ../.. && rm -rf pahole-1.31
 
+{% if shared_kernelci_tools %}
+# Share the Core and TuxMake installation before the toolchains diverge.
+# Keep the final user switch after the architecture-specific packages.
+{% include 'base/kernelci-tools.jinja2' %}
+WORKDIR /
+{% endif %}
 {% endblock %}
