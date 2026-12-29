@@ -222,6 +222,36 @@ def test_submit_results(
         }
 
 
+def test_submit_results_keeps_commit_message_only_on_root():
+    api = Mock()
+    data = APIHelperTestData()
+    root = data.kunit_node
+    revision = root["data"]["kernel_revision"].copy()
+    root["data"]["kernel_revision"]["commit_message"] = "Merge branch 'test'"
+    api.node.get.side_effect = [root, data.checkout_node]
+
+    case = {
+        "node": {"name": "case", "result": "pass", "data": root["data"]},
+        "child_nodes": [],
+    }
+    suite = {"node": data.kunit_child_node, "child_nodes": [case]}
+    results = {
+        "node": {"result": "pass", "artifacts": {}},
+        "child_nodes": [suite],
+    }
+    kernelci.api.helper.APIHelper(api).submit_results(results, root)
+
+    payload = api._put.call_args.args[1]
+    assert payload["node"]["data"]["kernel_revision"] == {
+        **revision,
+        "commit_message": "Merge branch 'test'",
+    }
+    suite = payload["child_nodes"][0]
+    case = suite["child_nodes"][0]
+    for child in (suite, case):
+        assert child["node"]["data"]["kernel_revision"] == revision
+
+
 def test_receive_event_node(
     get_api_config,
     mock_receive_event,
