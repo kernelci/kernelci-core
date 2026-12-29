@@ -641,18 +641,25 @@ class APIHelper:
 
     def _prepare_results(self, results, parent, base):
         node = results["node"].copy()
-        # Merge `Node.data` instead of overwriting it
+        # A child can share its input data with the root.
         for key, value in base.items():
-            if isinstance(value, dict):
-                if node.get(key):
-                    node[key].update(value)
-                else:
-                    node.update({key: value})
+            if isinstance(value, dict) and node.get(key):
+                node[key] = {**node[key], **value}
             else:
                 node[key] = value
         node["path"] = (parent["path"] if parent else []) + [node["name"]]
         if "kind" not in node:
             node["kind"] = parent["kind"]
+
+        # Keep the full revision on the root. Repeating the commit message
+        # for thousands of test cases can exceed the API request size limit.
+        revision = base.get("data", {}).get("kernel_revision")
+        if revision and "commit_message" in revision:
+            child_data = base["data"].copy()
+            child_data["kernel_revision"] = revision.copy()
+            del child_data["kernel_revision"]["commit_message"]
+            base = {**base, "data": child_data}
+
         child_nodes = []
         for child_node in results["child_nodes"]:
             child_nodes.append(self._prepare_results(child_node, node, base))
