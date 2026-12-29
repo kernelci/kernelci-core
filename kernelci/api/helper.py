@@ -116,6 +116,30 @@ class APIHelper:
             return self.api.node.get(event_data["id"])
         return None
 
+    def get_commit_message(self, node):
+        """Read the stored message from a node or its matching checkout.
+
+        For a batch of results, look up the message once per treeid and commit.
+        """
+        revision = (node.get("data") or {}).get("kernel_revision") or {}
+        message = revision.get("commit_message")
+        if message is not None or node.get("kind") == "checkout":
+            return message
+        if not node.get("treeid") or not revision.get("commit"):
+            return None
+
+        checkouts = self.api.node.find(
+            {
+                "kind": "checkout",
+                "treeid": node["treeid"],
+                "data.kernel_revision.commit": revision["commit"],
+            },
+            limit=1,
+        )
+        if checkouts:
+            return checkouts[0]["data"]["kernel_revision"].get("commit_message")
+        return None
+
     def pubsub_event_filter(self, sub_id, event):
         """Filter Pub/Sub events
 
@@ -675,6 +699,9 @@ class APIHelper:
         particular result or parent entry for sub-tests and 'child_nodes'
         containing a list of sub-results.  The root node needs to have been
         previously retrieved from the API with an existing id.
+
+        Only the root carries the commit message. Use get_commit_message()
+        to look it up for a stored child result.
 
         `root` is the root node for all the child results
         `results` are the child results with the following recursive format:

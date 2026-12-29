@@ -250,6 +250,46 @@ def test_submit_results_keeps_commit_message_only_on_root():
     case = suite["child_nodes"][0]
     for child in (suite, case):
         assert child["node"]["data"]["kernel_revision"] == revision
+    api.node.find.assert_not_called()
+
+
+def test_get_commit_message_from_checkout():
+    api = Mock()
+    helper = kernelci.api.helper.APIHelper(api)
+    data = APIHelperTestData()
+    node = data.kunit_node
+    node["treeid"] = "tree-id"
+    revision = node["data"]["kernel_revision"]
+    revision["commit_message"] = None
+    checkout = data.checkout_node
+    checkout["treeid"] = node["treeid"]
+    checkout["data"]["kernel_revision"]["commit_message"] = "Fix driver"
+    api.node.find.return_value = [checkout]
+
+    assert helper.get_commit_message(node) == "Fix driver"
+    api.node.find.assert_called_once_with(
+        {
+            "kind": "checkout",
+            "treeid": node["treeid"],
+            "data.kernel_revision.commit": revision["commit"],
+        },
+        limit=1,
+    )
+    api.node.find.return_value = []
+    assert helper.get_commit_message(node) is None
+
+
+def test_get_commit_message_without_lookup():
+    api = Mock()
+    helper = kernelci.api.helper.APIHelper(api)
+    node = APIHelperTestData().kunit_node
+    assert helper.get_commit_message(node) is None
+    node["treeid"] = "tree-id"
+    assert helper.get_commit_message({**node, "kind": "checkout"}) is None
+    assert helper.get_commit_message({**node, "data": {}}) is None
+    node["data"]["kernel_revision"]["commit_message"] = "Fix driver"
+    assert helper.get_commit_message(node) == "Fix driver"
+    api.node.find.assert_not_called()
 
 
 def test_receive_event_node(
