@@ -31,6 +31,7 @@ def _kbuild(tmp_path, compiler="clang-21", arch="x86_64"):
     kbuild._steps = []
     kbuild._artifacts = []
     kbuild._current_job = None
+    kbuild._runtime_image = None
     os.makedirs(kbuild._af_dir)
     return kbuild
 
@@ -171,12 +172,11 @@ class TestFragments:
         assert "--kconfig-add=make:kselftest-merge" in parts
 
     @pytest.mark.parametrize("image", ["ghcr.io/kernelci/gcc-14:arm64", None])
-    def test_image_is_recorded(self, tmp_path, monkeypatch, image):
-        monkeypatch.delenv("KCI_RUNTIME_IMAGE", raising=False)
-        if image:
-            monkeypatch.setenv("KCI_RUNTIME_IMAGE", image)
+    def test_image_is_recorded(self, tmp_path, image):
+        kbuild = _kbuild(tmp_path)
+        kbuild._runtime_image = image
 
-        parts = _kbuild(tmp_path)._tuxmake_base("out", "defconfig", [])
+        parts = kbuild._tuxmake_base("out", "defconfig", [])
 
         recorded = [p for p in parts if p.startswith("--image")]
         assert recorded == ([f"--image={image}"] if image else [])
@@ -881,6 +881,44 @@ class TestKselftestFlag:
     def test_reload_keeps_disabled_for_dtbs_check(self, tmp_path, monkeypatch):
         kbuild = _kbuild_from_json(tmp_path, monkeypatch, dtbs_check=True)
         assert kbuild._kselftest is False
+
+
+class TestRuntimeImage:
+    def _metadata(self, tmp_path, monkeypatch, image, result, **params):
+        """Return the final metadata.json of a build that was reloaded"""
+        monkeypatch.delenv("KCI_RUNTIME_IMAGE", raising=False)
+        if image is not None:
+            monkeypatch.setenv("KCI_RUNTIME_IMAGE", image)
+        kbuild = _kbuild_from_json(tmp_path, monkeypatch, **params)
+        # The image has to come from the saved build
+        monkeypatch.delenv("KCI_RUNTIME_IMAGE", raising=False)
+        kbuild._af_dir = str(tmp_path)
+        (tmp_path / "metadata.json").write_text('{"tuxmake": {}, "build": {}}')
+        kbuild.verify_build()
+        kbuild._full_artifacts = {"build.log": "https://storage.test/build.log"}
+        kbuild._update_metadata(result)
+        return json.loads((tmp_path / "metadata.json").read_text())
+
+    @pytest.mark.parametrize("backend", ["make", "tuxmake"])
+    @pytest.mark.parametrize("result", ["pass", "fail"])
+    def test_in_final_metadata(self, tmp_path, monkeypatch, backend, result):
+        image = "ghcr.io/kernelci/gcc-14:arm64"
+
+        metadata = self._metadata(
+            tmp_path, monkeypatch, image, result, backend=backend
+        )
+
+        assert metadata["build"]["runtime_image"] == image
+        assert metadata["build"]["result"] == result
+        assert metadata["artifacts"] == {
+            "build.log": "https://storage.test/build.log"
+        }
+
+    @pytest.mark.parametrize("image", [None, ""])
+    def test_left_out_if_not_known(self, tmp_path, monkeypatch, image):
+        metadata = self._metadata(tmp_path, monkeypatch, image, "pass")
+
+        assert "runtime_image" not in metadata["build"]
 
 
 class FakeStorage:

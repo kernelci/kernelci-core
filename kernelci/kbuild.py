@@ -244,6 +244,7 @@ class KBuild:
                 not self._dtbs_check and params.get("kselftest") != "disable"
             )
             self._extra_targets = params.get("extra_targets", [])
+            self._runtime_image = os.environ.get("KCI_RUNTIME_IMAGE")
             self._apijobname = jobname
             self._steps = []
             self._artifacts = []
@@ -302,6 +303,7 @@ class KBuild:
             self._kselftest = jsonobj["kselftest"]
             self._coverage = jsonobj.get("coverage", False)
             self._extra_targets = jsonobj.get("extra_targets", [])
+            self._runtime_image = jsonobj.get("runtime_image")
             return
         raise ValueError("No valid arguments provided")
 
@@ -1149,9 +1151,8 @@ trap 'case $stage in
         ]
         # Without a runtime this is only recorded. tuxmake would otherwise
         # record its own default image, which is not the one in use.
-        image = os.environ.get("KCI_RUNTIME_IMAGE")
-        if image:
-            parts.append(shlex.quote(f"--image={image}"))
+        if self._runtime_image:
+            parts.append(shlex.quote(f"--image={self._runtime_image}"))
         for extra in extra_defconfigs:
             parts.append(f"--kconfig-add={extra}")
             print(f"[_tuxmake_base] Adding extra defconfig: {extra}")
@@ -1623,6 +1624,8 @@ trap 'case $stage in
         metadata["build"]["srcdir"] = self._srcdir
         metadata["build"]["config_full"] = self._config_full
         metadata["build"]["backend"] = self._backend
+        if self._runtime_image:
+            metadata["build"]["runtime_image"] = self._runtime_image
 
         with open(os.path.join(self._af_dir, "metadata.json"), "w") as f:
             json.dump(metadata, f, indent=4)
